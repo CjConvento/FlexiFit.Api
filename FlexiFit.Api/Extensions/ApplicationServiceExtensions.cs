@@ -33,7 +33,8 @@ public static class ApplicationServiceExtensions
         options.AddPolicy("AllowAdminPanel", policy =>
         {
             policy.WithOrigins(
-                    "https://flexifitadminpanel.onrender.com"   // ← ADMIN PANEL
+                    "https://flexifitadminpanel.onrender.com",   // ← ADMIN PANEL
+                    "https://flexifitapi.alwaysdata.net"
                 )
                 .AllowAnyMethod()
                 .AllowAnyHeader()

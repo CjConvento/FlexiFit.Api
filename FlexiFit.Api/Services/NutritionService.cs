@@ -34,30 +34,34 @@ public class NutritionService
     /// <summary>
     /// Fetches data, performs calculations, and returns the fully mapped NutritionScreenDto.
     /// </summary>
-    public async Task<NutritionScreenDto> GetNutritionHistoryDetailAsync(int userId, int day, int month, string baseUrl)
+    public async Task<NutritionScreenDto> GetNutritionHistoryDetailAsync(int userId, int day, string baseUrl)
     {
-        // Compute targetDate internally from day and month
-        var targetDate = new DateOnly(DateTime.UtcNow.Year, month, day);
-
         // DIRECTLY GET THE LATEST NUTRITION CYCLE (Decoupled from Workout Programs)
         var latestCycle = await _db.NtrUserCycleTargets
             .Where(t => t.UserId == userId)
             .OrderByDescending(t => t.CreatedAt)
             .FirstOrDefaultAsync();
 
-        if (latestCycle == null) throw new Exception("No active nutrition cycle found.");
+        if (latestCycle == null) throw new KeyNotFoundException("No active nutrition cycle found.");
 
+        // Query by DayNo, NOT PlanDate
         var calendarDay = await _db.NtrMealPlanCalendars
-            .FirstOrDefaultAsync(c => c.CycleId == latestCycle.CycleId && c.PlanDate == targetDate);
-        if (calendarDay == null) throw new Exception($"No nutrition data found for Date {targetDate}");
+            .FirstOrDefaultAsync(c => c.CycleId == latestCycle.CycleId && c.DayNo == day);
+        if (calendarDay == null) throw new KeyNotFoundException($"No nutrition data found for Day {day}");
+
+        // Ginamit ang ACTUAL PlanDate ng calendar row
+        var targetDate = calendarDay.PlanDate;
 
         var dailyLog = await _db.NtrDailyLogs
             .Include(d => d.NtrDailyMealLogs)
             .FirstOrDefaultAsync(l => l.UserId == userId && l.PlanDate == targetDate);
-        if (dailyLog == null) throw new Exception($"No daily log found for Date {targetDate}");
+        if (dailyLog == null) 
+            throw new KeyNotFoundException($"No daily log found for Day {day}");
 
         // Fetch meal groups (reusing existing method)
-        var mealGroups = await GetMealGroupsAsync(dailyLog.DailyLogId, calendarDay.TemplateId, calendarDay.DayNo, calendarDay.VariationCode, baseUrl);
+        var mealGroups = await GetMealGroupsAsync(
+            dailyLog.DailyLogId, calendarDay.TemplateId, calendarDay.DayNo, 
+            calendarDay.VariationCode, baseUrl);
 
         var target = latestCycle;
 
@@ -103,7 +107,7 @@ public class NutritionService
     /// <summary>
     /// Fetches data, performs calculations, and returns the fully mapped DTO.
     /// </summary>
-    public async Task<NutritionScreenDto> GetNutritionScreenAsync(int userId, DateOnly targetDate, string baseUrl)
+    public async Task<NutritionScreenDto> GetNutritionScreenAsync(int userId, int day, string baseUrl)
     {
         // DIRECTLY GET THE LATEST NUTRITION CYCLE (Decoupled from Workout Programs)
         var latestCycle = await _db.NtrUserCycleTargets
@@ -111,11 +115,16 @@ public class NutritionService
             .OrderByDescending(t => t.CreatedAt)
             .FirstOrDefaultAsync();
 
-        if (latestCycle == null) throw new Exception("No active nutrition cycle found.");
+        if (latestCycle == null) throw new KeyNotFoundException("No active nutrition cycle found.");
 
+        // Now Query by DayNo, NOT PlanDate
         var calendarDay = await _db.NtrMealPlanCalendars
-            .FirstOrDefaultAsync(c => c.CycleId == latestCycle.CycleId && c.PlanDate == targetDate);
-        if (calendarDay == null) throw new Exception($"No nutrition data found for Date {targetDate}");
+            .FirstOrDefaultAsync(c => c.CycleId == latestCycle.CycleId && c.DayNo == day);
+        if (calendarDay == null) 
+            throw new KeyNotFoundException($"No nutrition data found for day {day}");
+
+        // Use the calendar's actual PlanDate for the rest of the queries
+        var targetDate = calendarDay.PlanDate;
 
         var dailyLog = await _db.NtrDailyLogs
             .Include(d => d.NtrDailyMealLogs)
@@ -124,7 +133,7 @@ public class NutritionService
         // AUTO-CREATE ang missing daily log (sIMILAR sa WorkoutService)
         if (dailyLog == null)
         {
-            _logger.LogWarning("Daily log missing for User {UserId} on {Date}. Auto-creating...", userId, targetDate);
+            _logger.LogWarning("Daily log missing for User {UserId} on {Date}. Auto-creating...", userId, day);
 
             dailyLog = new NtrDailyLog
             {
@@ -157,7 +166,7 @@ public class NutritionService
             dailyLog = await _db.NtrDailyLogs
                 .Include(d => d.NtrDailyMealLogs)
                 .FirstOrDefaultAsync(l => l.DailyLogId == dailyLog.DailyLogId)
-                ?? throw new Exception("Failed to reload daily log after seeding meals.");
+                ?? throw new InvalidOperationException("Failed to reload daily log after seeding meals.");
         }
 
         var target = latestCycle;
@@ -212,7 +221,6 @@ public class NutritionService
             templateName, dayNo, weekNo
         );
     }
-
 
     /// <summary>
     /// Fetches and maps meal groups for a specific daily log.

@@ -61,8 +61,18 @@ public class AuthController : ControllerBase
     [AllowAnonymous] // Hindi kailangan ng JWT kasi expired na
     public async Task<IActionResult> RefreshToken([FromBody] RefreshTokenRequest request)
     {
-        // Middleware will handle all mapping
-        var response = await _authService.RefreshTokenAsync(request.FirebaseIdToken);
-        return Ok(response);
+        try
+        {
+            var result = await _authService.RefreshTokenAsync(request.FirebaseIdToken);
+            return Ok(result);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Unauthorized(new { message = ex.Message });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
     }
 }

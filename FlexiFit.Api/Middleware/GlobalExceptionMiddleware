@@ -2,7 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Hosting; 
+using Microsoft.Extensions.Hosting;
 
 namespace FlexiFit.Api.Middleware;
 
@@ -13,7 +13,7 @@ public class GlobalExceptionMiddleware
     private readonly IWebHostEnvironment _environment;
 
     public GlobalExceptionMiddleware(
-        RequestDelegate next, 
+        RequestDelegate next,
         ILogger<GlobalExceptionMiddleware> logger,
         IWebHostEnvironment environment)
     {
@@ -32,52 +32,89 @@ public class GlobalExceptionMiddleware
         catch (Exception ex)
         {
             // Hawakan ang error at i-log
-            _logger.LogError(ex, "An unhandled exception occurred while processing the request: {Message}", ex.Message);
-            
+            _logger.LogError(ex, "Unhandled exception: {Message}", ex.Message);
+
             // IPASA ANG _environment DITO
-            await HandleExceptionAsync(context, ex, _environment);
+            await HandleExceptionAsync(context, ex);
         }
     }
 
-    private static Task HandleExceptionAsync(HttpContext context, Exception exception, IWebHostEnvironment environment)
+    private Task HandleExceptionAsync(HttpContext context, Exception exception)
     {
         context.Response.ContentType = "application/json";
 
-        // 1. Default 500 Internal Server Error
-        var statusCode = (int)System.Net.HttpStatusCode.InternalServerError;
-        var message = "An unexpected error occurred. Please try again later.";
+        var (statusCode, message, errorCode) = MapException(exception);
 
-        // 2. Map specific exceptions to proper HTTP Status Codes
-        if (exception is KeyNotFoundException)
-        {
-            statusCode = (int)System.Net.HttpStatusCode.NotFound; // 404
-            message = exception.Message;
-        }
-        else if (exception is ArgumentException || exception is InvalidOperationException)
-        {
-            statusCode = (int)System.Net.HttpStatusCode.BadRequest; // 400
-            message = exception.Message;
-        }
-        else if (exception is UnauthorizedAccessException)
-        {
-            statusCode = (int)System.Net.HttpStatusCode.Unauthorized; // 401
-            message = "You are unauthorized to perform this action.";
-        }
+        context.Response.StatusCode = statusCode;
 
-        context.Response.StatusCode = statusCode; // Set the status code based on the exception type
-
-        // 3. SECURITY: Expose StackTrace ONLY in Development
         var response = new
         {
-            statusCode = statusCode,
-            message = message,
-            stackTrace = environment.IsDevelopment() ? exception.StackTrace : null // ginamit ang injected environment variable to check if it's development
+            statusCode,
+            errorCode,
+            message,
+            // Stack trace ONLY in development
+            details = _environment.IsDevelopment() ? exception.StackTrace : null
         };
 
-        // 4. Build Consistent JSON Response Format
-        var jsonResponse = JsonSerializer.Serialize(response);        
-        return context.Response.WriteAsync(jsonResponse);
+        var options = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        };
+
+        return context.Response.WriteAsync(
+            JsonSerializer.Serialize(response, options));
     }
 
+    private static (int statusCode, string message, string errorCode) MapException(Exception ex)
+    {
+        // ── AUTHENTICATION / AUTHORIZATION ──
+        if (ex is FirebaseAuthException)
+        {
+            return (401, "Session expired. Please log in again.", "TOKEN_EXPIRED");
+        }
 
+        if (ex is UnauthorizedAccessException)
+        {
+            return (401, "You are unauthorized to perform this action.", "UNAUTHORIZED");
+        }
+
+        // ── NOT FOUND ──
+        if (ex is KeyNotFoundException)
+        {
+            return (404, ex.Message, "NOT_FOUND");
+        }
+
+        // ── CONFLICT (unique constraint violations) ──
+        if (ex is DbUpdateException dbEx)
+        {
+            if (dbEx.InnerException is Npgsql.PostgresException pgEx
+                && pgEx.SqlState == "23505")
+            {
+                return (409, "Resource already exists.", "CONFLICT");
+            }
+            return (500, "Database update failed.", "DB_ERROR");
+        }
+
+        // ── BAD REQUEST (validation / business rules) ──
+        if (ex is ArgumentException)
+        {
+            return (400, ex.Message, "INVALID_ARGUMENT");
+        }
+
+        // Business logic with explicit message (e.g., "Workout already completed")
+        if (ex is InvalidOperationException)
+        {
+            var msg = ex.Message.ToLower();
+            if (msg.Contains("already") || msg.Contains("not allowed") ||
+                msg.Contains("invalid") || msg.Contains("must"))
+            {
+                return (400, ex.Message, "INVALID_OPERATION");
+            }
+            // System-level InvalidOperationException (like Npgsql strategy) → 500
+            return (500, "An internal error occurred.", "INTERNAL_ERROR");
+        }
+
+        // ── FALLBACK: 500 ──
+        return (500, "An unexpected error occurred. Please try again later.", "INTERNAL_ERROR");
+    }
 }

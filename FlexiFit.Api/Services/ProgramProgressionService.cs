@@ -63,8 +63,10 @@ public class ProgramProgressionService
         // 3. Which program instances have a DONE workout row for this date?
         var doneRows = await _db.WktWorkoutCalendars
                     .AsNoTracking()
-                    .Where(w => w.UserId == userId && w.PlanDate == date && (w.Status == "DONE" || w.Status == "SKIPPED")
-                                && (instanceId == null || w.InstanceId == instanceId))
+                    .Where(w => w.UserId == userId 
+                            && w.PlanDate == date 
+                            && (w.Status == "DONE" || w.Status == "SKIPPED")
+                            && (instanceId == null || w.InstanceId == instanceId))
                     .Select(w => w.InstanceId)
                     .ToListAsync();
 

@@ -17,13 +17,16 @@ public class NutritionController : ControllerBase
 {
     private readonly ILogger<NutritionController> _logger;
     private readonly NutritionService _nutritionService;
+    private readonly ProgramService _programService;
 
     public NutritionController(
         ILogger<NutritionController> logger,
-        NutritionService nutritionService)
+        NutritionService nutritionService,
+        ProgramService programService)
     {
         _logger = logger;
         _nutritionService = nutritionService;
+        _programService = programService;
     }
 
     //  GET TODAY'S NUTRITION PLAN
@@ -33,18 +36,21 @@ public class NutritionController : ControllerBase
         var userId = User.GetUserId();
         if (userId == null) return Unauthorized();
 
-        var todayDateOnly = DateOnly.FromDateTime(DateTime.UtcNow);
         var baseUrl = $"{Request.Scheme}://{Request.Host}";
 
+        // Now kukunin ang current day number mula sa active program
+        var activeProgram = await _programService.GetActiveProgramsAsync(userId.Value);
+        int currentDay = activeProgram.FirstOrDefault()?.CurrentDayNo ?? 1;
+
         // Ang Service na ang nag-fetch, nag-compute at Mapper ang nag-map ng DTO para sa GetTodayPlan
-        var response = await _nutritionService.GetNutritionScreenAsync(userId.Value, todayDateOnly, baseUrl);
+        var response = await _nutritionService.GetNutritionScreenAsync(userId.Value, currentDay, baseUrl);
 
         // Gumagamit na ng Global Exception Handling Middleware, kaya hindi na kailangan ng try-catch dito
         return Ok(response);
     }
 
     [HttpGet("history-detail")]
-    public async Task<IActionResult> GetNutritionHistoryDetail([FromQuery] int day, [FromQuery] int month)
+    public async Task<IActionResult> GetNutritionHistoryDetail(int day)
     {
         var userId = User.GetUserId();
         if (userId == null) return Unauthorized();
@@ -52,7 +58,7 @@ public class NutritionController : ControllerBase
         var baseUrl = $"{Request.Scheme}://{Request.Host}";
 
         // Ang Service na ang nag-fetch, nag-compute at Mapper nag-map ng DTO para sa GetNutritionHistoryDetail
-        var response = await _nutritionService.GetNutritionHistoryDetailAsync(userId.Value, day, month, baseUrl);
+        var response = await _nutritionService.GetNutritionHistoryDetailAsync(userId.Value, day, baseUrl);
 
         return Ok(response);
     }

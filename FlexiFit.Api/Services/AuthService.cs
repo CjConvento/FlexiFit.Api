@@ -12,17 +12,20 @@ public class AuthService
     private readonly FirebaseTokenVerifier _firebase;
     private readonly DeviceTokenService _deviceTokenService;
     private readonly JwtService _jwt;
+    private readonly ILogger<AuthService> _logger;
 
     public AuthService(
         FlexiFitDbContext db,
         FirebaseTokenVerifier firebase,
         DeviceTokenService deviceTokenService,
-        JwtService jwt)
+        JwtService jwt,
+        ILogger<AuthService> logger)
     {
         _db = db;
         _firebase = firebase;
         _deviceTokenService = deviceTokenService;
         _jwt = jwt;
+        _logger = logger;
     }
 
     public async Task<AuthResponse> RegisterAsync(RegisterRequest req)
@@ -32,7 +35,7 @@ public class AuthService
 
         var decoded = await _firebase.VerifyAsync(req.FirebaseIdToken);
         var firebaseUid = decoded.Uid;
-        
+
         decoded.Claims.TryGetValue("email", out var emailObj);
         var email = emailObj?.ToString();
         if (string.IsNullOrWhiteSpace(email))
@@ -59,9 +62,9 @@ public class AuthService
 
             // I-generate muna ang token bago i-pass sa Mapper
             var existingToken = _jwt.CreateToken(
-                existingUser.UserId!, 
-                existingUser.FirebaseUid!, 
-                existingUser.Role!, 
+                existingUser.UserId!,
+                existingUser.FirebaseUid!,
+                existingUser.Role!,
                 existingUser.Email!
             );
 
@@ -101,7 +104,7 @@ public class AuthService
     public async Task<AuthResponse> LoginAsync(LoginRequest req)
     {
         var decoded = await _firebase.VerifyAsync(req.FirebaseIdToken);
-        
+
         var user = await _db.UsrUsers
             .Include(u => u.UsrUserProfile)
             .FirstOrDefaultAsync(u => u.FirebaseUid == decoded.Uid);
@@ -143,8 +146,17 @@ public class AuthService
         if (string.IsNullOrEmpty(firebaseIdToken))
             throw new ArgumentException("Firebase token is required.");
 
-        var decodedToken = await FirebaseAuth.DefaultInstance.VerifyIdTokenAsync(firebaseIdToken);
-        
+        FirebaseToken decodedToken;
+        try
+        {
+            decodedToken = await FirebaseAuth.DefaultInstance.VerifyIdTokenAsync(firebaseIdToken);
+        }
+        catch (FirebaseAuthException ex)
+        {
+            _logger.LogWarning("Token verification failed: {Message}", ex.Message);
+            throw new UnauthorizedAccessException("Session expired. Please log in again.");
+        }
+
         var user = await _db.UsrUsers
             .Include(u => u.UsrUserProfile)
             .FirstOrDefaultAsync(u => u.FirebaseUid == decodedToken.Uid)
