@@ -55,12 +55,12 @@ public class NutritionService
         var dailyLog = await _db.NtrDailyLogs
             .Include(d => d.NtrDailyMealLogs)
             .FirstOrDefaultAsync(l => l.UserId == userId && l.PlanDate == targetDate);
-        if (dailyLog == null) 
+        if (dailyLog == null)
             throw new KeyNotFoundException($"No daily log found for Day {day}");
 
         // Fetch meal groups (reusing existing method)
         var mealGroups = await GetMealGroupsAsync(
-            dailyLog.DailyLogId, calendarDay.TemplateId, calendarDay.DayNo, 
+            dailyLog.DailyLogId, calendarDay.TemplateId, calendarDay.DayNo,
             calendarDay.VariationCode, baseUrl);
 
         var target = latestCycle;
@@ -120,7 +120,7 @@ public class NutritionService
         // Now Query by DayNo, NOT PlanDate
         var calendarDay = await _db.NtrMealPlanCalendars
             .FirstOrDefaultAsync(c => c.CycleId == latestCycle.CycleId && c.DayNo == day);
-        if (calendarDay == null) 
+        if (calendarDay == null)
             throw new KeyNotFoundException($"No nutrition data found for day {day}");
 
         // Use the calendar's actual PlanDate for the rest of the queries
@@ -148,7 +148,7 @@ public class NutritionService
 
             _db.NtrDailyLogs.Add(dailyLog);
             await _db.SaveChangesAsync(); // I-save agad para makuha ang DailyLogId
-            
+
             _logger.LogInformation("Successfully auto-created daily log (ID: {LogId}) for User {UserId} on {Date}", dailyLog.DailyLogId, userId, targetDate);
         }
 
@@ -161,7 +161,7 @@ public class NutritionService
         if (existingItemCount == 0)
         {
             await SeedDailyMealsAsync(userId, dailyLog.DailyLogId, dailyLog.TargetNetCalories);
-            
+
             // Reload dailyLog to ensure NtrDailyMealLogs are included after seeding
             dailyLog = await _db.NtrDailyLogs
                 .Include(d => d.NtrDailyMealLogs)
@@ -179,7 +179,7 @@ public class NutritionService
         string templateName = NutritionCalculator.GetTemplateNameFromDietaryType(userProfile?.DietaryType);
 
         var mealGroups = await GetMealGroupsAsync(
-            dailyLog.DailyLogId, calendarDay.TemplateId, calendarDay.DayNo, 
+            dailyLog.DailyLogId, calendarDay.TemplateId, calendarDay.DayNo,
             calendarDay.VariationCode, baseUrl);
 
         var waterTotal = await _db.NtrWaterLogs
@@ -191,7 +191,7 @@ public class NutritionService
         // ==========================================
         var (baseTarget, bonusCalories, totalTarget) = await _nutritionTargetService.CalculateAndAdjustTargetAsync(
         userId, targetDate, dailyLog, latestCycle.CycleId);
-        
+
         double consumedCal = dailyLog.CaloriesConsumed;
         double netCalories = consumedCal - burnedCalories;
         double remainingCalories = Math.Max(0, totalTarget - consumedCal);
@@ -252,7 +252,7 @@ public class NutritionService
             _logger.LogWarning("No template day found for TemplateId={TemplateId}, DayNo={DayNo}", templateId, dayNo);
             return mealGroups;
         }
-        
+
         // 4. Get all template meals for that day (safe – unique per meal type)
         var templateMeals = await _db.NtrTemplateDayMeals
             .Where(tdm => tdm.TemplateDayId == templateDay.TemplateDayId)
@@ -488,8 +488,12 @@ public class NutritionService
         {
             _db.NtrDailyMealLogs.Add(new NtrDailyMealLog
             {
-                DailyLogId = dailyLogId, MealType = mealCode,
-                Calories = totals.cal, ProteinG = totals.prot, CarbsG = totals.carb, FatsG = totals.fats
+                DailyLogId = dailyLogId,
+                MealType = mealCode,
+                Calories = totals.cal,
+                ProteinG = totals.prot,
+                CarbsG = totals.carb,
+                FatsG = totals.fats
             });
         }
         await _db.SaveChangesAsync();
@@ -500,48 +504,65 @@ public class NutritionService
     /// </summary>
     public async Task<object?> CompleteNutritionDayAsync(int userId, DateOnly todayDateOnly)
     {
+        // Resolve the actual plan date for today based on the user's nutrition calendar (not wall clock date)
+        var activeProgram = await _db.UsrUserProgramInstances
+            .FirstOrDefaultAsync(p => p.UserId == userId && p.Status == "ACTIVE");
+        int currentDay = activeProgram?.CurrentDayNo ?? 1;
+
+        int cycleNo = activeProgram?.CycleNo ?? 0;
+
+        var mealCal = await _db.NtrMealPlanCalendars
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.CycleId == cycleNo && c.DayNo == currentDay);
+        var targetDate = mealCal?.PlanDate ?? todayDateOnly;
+
         var dailyLog = await _db.NtrDailyLogs
             .Include(d => d.NtrDailyMealLogs)
-            .FirstOrDefaultAsync(l => l.UserId == userId && l.PlanDate == todayDateOnly);
+            .FirstOrDefaultAsync(l => l.UserId == userId && l.PlanDate == targetDate);
 
-        if (dailyLog == null) 
+        if (dailyLog == null)
             throw new KeyNotFoundException("No daily log found for today.");
-        
+
         if (dailyLog.MarkedDoneAt != null)
         {
-            return new { message = "Nutrition day already completed", alreadyCompleted = true };
+            // Grafeful throwing instead of breaking the flow
+            return new { message = "Nutrition day already completed.", alreadyCompleted = true };
         }
 
         await UpdateDailyMealTotalsAsync(dailyLog.DailyLogId);
-        
+
         // Reload to get updated totals
         dailyLog = await _db.NtrDailyLogs
-            .Include(d => d.NtrDailyMealLogs)   
+            .Include(d => d.NtrDailyMealLogs)
             .FirstOrDefaultAsync(l => l.DailyLogId == dailyLog.DailyLogId)
             ?? throw new InvalidOperationException("Failed to reload daily log after update.");
 
         var burnedCalories = await _db.ActActivitySummaries
-            .Where(a => a.UserId == userId && a.LogDate == todayDateOnly)
+            .Where(a => a.UserId == userId && a.LogDate == targetDate)
             .SumAsync(a => (double?)a.CaloriesBurned) ?? 0;
 
         double net = dailyLog.CaloriesConsumed - burnedCalories;
         double target = dailyLog.TargetNetCalories;
 
-        dailyLog.GoalMet = NutritionCalculator.CheckGoalMet(net, target); 
+        dailyLog.GoalMet = NutritionCalculator.CheckGoalMet(net, target);
         dailyLog.MarkedDoneAt = DateTime.UtcNow;
 
         var nutritionCalendar = await _db.NtrMealPlanCalendars
-            .FirstOrDefaultAsync(c => c.CycleId == dailyLog.CycleId && c.PlanDate == todayDateOnly);
-            
+            .FirstOrDefaultAsync(c => c.CycleId == dailyLog.CycleId && c.PlanDate == targetDate);
+
         if (nutritionCalendar != null)
         {
-            if (nutritionCalendar.Status == "DONE") throw new InvalidOperationException("Nutrition day already marked as DONE.");
+            if (nutritionCalendar.Status == "DONE")
+            {
+                // Graceful return instead of throw
+                return new { message = "Nutrition day already marked as DONE.", alreadyCompleted = true };
+            }
             nutritionCalendar.Status = "DONE";
             nutritionCalendar.UpdatedAt = DateTime.UtcNow;
         }
 
         await _db.SaveChangesAsync();
-        
+
         var activePrograms = await _db.UsrUserProgramInstances
             .Include(p => p.Program)
             .Where(p => p.UserId == userId && p.Status == "ACTIVE")

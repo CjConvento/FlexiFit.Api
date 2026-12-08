@@ -183,6 +183,17 @@ public class WorkoutService
             .FirstOrDefaultAsync(w => w.UserId == userId && w.PlanDate == date && w.InstanceId == instanceId);
 
     /// <summary>
+    /// Resolves the actual PlanDate for a given cycle-day from the seeded calendar.
+    /// </summary>
+    private async Task<DateOnly> ResolvePlanDateAsync(int cycleId, int dayNo, DateOnly fallback)
+    {
+        var cal = await _context.NtrMealPlanCalendars
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.CycleId == cycleId && c.DayNo == dayNo);
+        return cal?.PlanDate ?? fallback;
+    }
+
+    /// <summary>
     /// Handles the complete logic for getting a historical workout plan by date.
     /// </summary>
     public async Task<DailyWorkoutPlanDto> GetWorkoutByDateAsync(int userId, int day, int month, int programNumber, string baseUrl)
@@ -282,7 +293,7 @@ public class WorkoutService
     /// Handles the complete logic for completing/skipping a workout session.
     /// MULTI-PROGRAM SAFE: Per-instance ang lahat ng checks at advancement.
     /// </summary>
-    public async Task<WorkoutSessionResultDto> CompleteSessionAsync(int userId, WorkoutSessionCompleteDto req, DateOnly todayDateOnly)
+        public async Task<WorkoutSessionResultDto> CompleteSessionAsync(int userId, WorkoutSessionCompleteDto req, DateOnly todayDateOnly)
     {
         bool isSkipped = req.Status.ToUpper() == "SKIPPED";
 
@@ -318,6 +329,9 @@ public class WorkoutService
 
         int originalDay = session?.WorkoutDay ?? activeProgram.CurrentDayNo;
 
+        // Resolve the actual plan date for this day in the program's cycle (not wall clock date)
+        var sessionPlanDate = await ResolvePlanDateAsync(activeProgram.CycleNo, originalDay, todayDateOnly);
+
         // Kung hindi pa naka-load ang session via SessionId, hanapin per instance
         session ??= await _context.UsrUserWorkoutSessions
             .FirstOrDefaultAsync(s => s.UserId == userId
@@ -338,9 +352,20 @@ public class WorkoutService
         }
 
         // ── PER-INSTANCE calendar check (iwas collision ng 2 programs sa iisang araw) ──
-        var existingCalendar = await GetWorkoutCalendarAsync(userId, todayDateOnly, activeProgram.InstanceId);
+        var existingCalendar = await GetWorkoutCalendarAsync(userId, sessionPlanDate, activeProgram.InstanceId);
         if (existingCalendar?.Status == "DONE")
-            throw new InvalidOperationException("Today's workout has already been completed");
+        {
+            // Grateful return na lang instead of throwing, para hindi ma-break ang flow ng app
+            return new WorkoutSessionResultDto
+            {
+                Message = "This workout has already been completed.",
+                CurrentDay = originalDay,
+                NextDay = activeProgram.CurrentDayNo,
+                IsProgramFinished = activeProgram.Status == "COMPLETED",
+                Status = "COMPLETED",
+                WasSkipped = false,
+            };
+        }
 
         int templateDayNo = ((originalDay - 1) % 7) + 1;
         var dayDef = await _context.WrkProgramTemplateDays
@@ -348,7 +373,7 @@ public class WorkoutService
         bool isRestDay = dayDef?.DayType?.Contains("REST", StringComparison.OrdinalIgnoreCase) ?? false;
 
         // ── Calendar row na may InstanceId + DayType (isolation per program) ──
-        var workoutCalendar = await GetWorkoutCalendarAsync(userId, todayDateOnly, activeProgram.InstanceId);
+        var workoutCalendar = await GetWorkoutCalendarAsync(userId, sessionPlanDate, activeProgram.InstanceId);
         string workoutStatus = isSkipped ? "SKIPPED" : "DONE";
 
         if (workoutCalendar == null)
@@ -359,7 +384,7 @@ public class WorkoutService
                 InstanceId = activeProgram.InstanceId,   // KEY NA FIELD para sa isolation
                 DayType = dayDef?.DayType,               // Para sa calendar UI at rest-day detection
                 CycleId = activeProgram.CycleNo,
-                PlanDate = todayDateOnly,
+                PlanDate = sessionPlanDate,
                 WeekNo = ((originalDay - 1) / 7) + 1,
                 DayNo = originalDay,
                 TemplateId = 1,
@@ -374,7 +399,18 @@ public class WorkoutService
         else
         {
             if (workoutCalendar.Status == "DONE")
-                throw new InvalidOperationException("Workout already marked as DONE.");
+            {
+                // Graceful return instead of throw
+                return new WorkoutSessionResultDto
+                {
+                    Message = "Workout already marked as DONE.",
+                    CurrentDay = originalDay,
+                    NextDay = activeProgram.CurrentDayNo,
+                    IsProgramFinished = activeProgram.Status == "COMPLETED",
+                    Status = "COMPLETED",
+                    WasSkipped = false,
+                };
+            }
             workoutCalendar.Status = workoutStatus;
             workoutCalendar.UpdatedAt = DateTime.UtcNow;
         }
@@ -409,11 +445,11 @@ public class WorkoutService
         {
             int caloriesToLog = (int)Math.Round(Convert.ToDouble(req.TotalCalories));
             int minutesToLog = req.TotalMinutes > 0 ? req.TotalMinutes : 30;
-            await UpsertActivitySummaryAsync(userId, todayDateOnly, caloriesToLog, minutesToLog);
+            await UpsertActivitySummaryAsync(userId, sessionPlanDate, caloriesToLog, minutesToLog);
         }
 
         // ── I-PASS ANG INSTANCEID para isolated ang advancement ──
-        await _progressionService.TryAdvanceAsync(userId, todayDateOnly, activeProgram.InstanceId);
+        await _progressionService.TryAdvanceAsync(userId, sessionPlanDate, activeProgram.InstanceId);
 
         // ── Re-fetch ang PAREHONG instance (hindi first-ACTIVE) ──
         var updatedProgram = await _context.UsrUserProgramInstances
@@ -442,11 +478,11 @@ public class WorkoutService
     // ==========================================
     // WORKOUT SESSION & HISTORY LOGIC
     // ==========================================
-    public async Task<object> CanSkipTodayAsync(int userId,int programNumber = 1)
+    public async Task<object> CanSkipTodayAsync(int userId, int programNumber = 1)
     {
         var activePrograms = await _programService.GetActiveProgramsAsync(userId);
-            if (activePrograms.Count == 0)
-                return new { canSkip = false, reason = "No active program", currentDay = 0 };
+        if (activePrograms.Count == 0)
+            return new { canSkip = false, reason = "No active program", currentDay = 0 };
 
         int targetIndex = Math.Clamp(programNumber - 1, 0, activePrograms.Count - 1);
         var activeProgram = activePrograms[targetIndex];
@@ -478,7 +514,7 @@ public class WorkoutService
                       "You can skip this workout if needed"
         };
     }
-    
+
     /// <summary>
     /// Gets workout history for a SPECIFIC program instance.
     /// </summary>

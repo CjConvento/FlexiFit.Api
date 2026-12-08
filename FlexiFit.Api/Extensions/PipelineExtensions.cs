@@ -1,4 +1,5 @@
 using FlexiFit.Api.Entities;
+using FlexiFit.Api.Middleware;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -72,6 +73,10 @@ public static class PipelineExtensions
         if (app.Environment.IsDevelopment())
         {
             app.UseDeveloperExceptionPage(); // Para lang sa development
+        }
+        else
+        {
+            app.UseMiddleware<GlobalExceptionMiddleware>(); // Production exception handler (JSON responses, proper status codes)
         }
 
         // =======================================================
