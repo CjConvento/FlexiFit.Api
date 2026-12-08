@@ -178,31 +178,6 @@ public class ProgramProgressionService
                     nextSessionInstance.Status = "PENDING";
                 }
 
-                // Update nutrition calendar PlanDates
-                var completedDayCalendar = await _db.NtrMealPlanCalendars
-                    .FirstOrDefaultAsync(c => c.CycleId == activeProgram.CycleNo && c.DayNo == currentDay);
-                if (completedDayCalendar != null && completedDayCalendar.PlanDate == date)
-                {
-                    completedDayCalendar.PlanDate = date.AddDays(-1);
-                    completedDayCalendar.UpdatedAt = DateTime.UtcNow;
-                }
-                
-                var nextDayCalendar = await _db.NtrMealPlanCalendars
-                    .FirstOrDefaultAsync(c => c.CycleId == activeProgram.CycleNo && c.DayNo == activeProgram.CurrentDayNo);
-                if (nextDayCalendar != null)
-                {
-                    nextDayCalendar.PlanDate = date;
-                    nextDayCalendar.UpdatedAt = DateTime.UtcNow;
-                }
-                
-                // Update daily log PlanDate
-                var completedDayLog = await _db.NtrDailyLogs
-                    .FirstOrDefaultAsync(l => l.UserId == userId && l.PlanDate == date && l.CycleId == activeProgram.CycleNo);
-                if (completedDayLog != null)
-                {
-                    completedDayLog.PlanDate = date.AddDays(-1);
-                }
-
                 await _db.SaveChangesAsync();
                 await tx.CommitAsync();
             }
@@ -224,7 +199,6 @@ public class ProgramProgressionService
 
         return true;
     }
-
 
     private async Task PopulateProgressLogAsync(
         int userId,

@@ -389,9 +389,29 @@ public class NutritionService
     // ==========================================
     // WATER INTAKE
     // ==========================================
-    public async Task<WaterResponse> AddWaterAsync(int userId, AddWaterRequest request)
+    // Current meal date: pinaka-nahuhuling ACTIVE program, fallback sa UTC today
+    private async Task<DateOnly> GetCurrentPlanDateAsync(int userId)
     {
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+        var program = await _db.UsrUserProgramInstances
+            .AsNoTracking()
+            .Where(p => p.UserId == userId && p.Status == "ACTIVE")
+            .OrderBy(p => p.CurrentDayNo)
+            .ThenBy(p => p.InstanceId)
+            .FirstOrDefaultAsync();
+
+        if (program == null) return today;
+
+        return await _db.NtrMealPlanCalendars
+            .Where(c => c.CycleId == program.CycleNo && c.DayNo == program.CurrentDayNo)
+            .Select(c => (DateOnly?)c.PlanDate)
+            .FirstOrDefaultAsync() ?? today;
+    }
+
+    public async Task<WaterResponse> AddWaterAsync(int userId, AddWaterRequest request)
+    {
+        var today = await GetCurrentPlanDateAsync(userId);
         var waterLog = await _db.NtrWaterLogs.FirstOrDefaultAsync(w => w.UserId == userId && w.LogDate == today);
 
         if (waterLog == null)
@@ -416,14 +436,14 @@ public class NutritionService
 
     public async Task<WaterResponse> GetWaterTodayAsync(int userId)
     {
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var today = await GetCurrentPlanDateAsync(userId); 
         var waterLog = await _db.NtrWaterLogs.FirstOrDefaultAsync(w => w.UserId == userId && w.LogDate == today);
         return new WaterResponse { WaterMl = waterLog?.WaterMl ?? 0 };
     }
 
     public async Task ResetWaterAsync(int userId)
     {
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var today = await GetCurrentPlanDateAsync(userId); 
         var waterLog = await _db.NtrWaterLogs.FirstOrDefaultAsync(w => w.UserId == userId && w.LogDate == today);
 
         if (waterLog != null)
@@ -505,8 +525,13 @@ public class NutritionService
     public async Task<object?> CompleteNutritionDayAsync(int userId, DateOnly todayDateOnly)
     {
         // Resolve the actual plan date for today based on the user's nutrition calendar (not wall clock date)
+        // Yung pinaka-nahuhuling ACTIVE program ang basehan ng meal day
         var activeProgram = await _db.UsrUserProgramInstances
-            .FirstOrDefaultAsync(p => p.UserId == userId && p.Status == "ACTIVE");
+            .Where(p => p.UserId == userId && p.Status == "ACTIVE")
+            .OrderBy(p => p.CurrentDayNo)
+            .ThenBy(p => p.InstanceId)
+            .FirstOrDefaultAsync();
+
         int currentDay = activeProgram?.CurrentDayNo ?? 1;
 
         int cycleNo = activeProgram?.CycleNo ?? 0;

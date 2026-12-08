@@ -72,21 +72,44 @@ public class MobileService
         var metrics = await _context.UsrUserMetrics.Where(m => m.UserId == userId).OrderByDescending(m => m.RecordedAt).FirstOrDefaultAsync();
         var target = await _context.NtrUserCycleTargets.Where(t => t.UserId == userId).OrderByDescending(t => t.CreatedAt).FirstOrDefaultAsync();
         var latestVersion = await _context.UsrUserProfileVersions.Where(v => v.UserId == userId && v.IsCurrent == true).OrderByDescending(v => v.CreatedAt).FirstOrDefaultAsync();
-        
+
         var activePrograms = await _programService.GetActiveProgramsAsync(userId);
         UsrUserProgramInstance? activeProgram = null;
         if (activePrograms.Any())
         {
-            // Include "SKIPPED" so skipped programs also yield focus to the next one
-            var today = DateOnly.FromDateTime(DateTime.UtcNow);
-            var processedInstanceIds = await _context.WktWorkoutCalendars
-                .Where(w => w.UserId == userId && w.PlanDate == today && (w.Status == "DONE" || w.Status == "SKIPPED"))
-                .Select(w => w.InstanceId)
-                .ToListAsync();
+            // Check session status for CurrentDayNo, not PlanDate == today
+            var processedInstanceIds = new List<int>();
+            foreach (var program in activePrograms)
+            {
+                var sessionDone = await _context.UsrUserWorkoutSessions
+                    .AnyAsync(s => s.UserId == userId
+                        && s.ProgramInstanceId == program.InstanceId
+                        && s.WorkoutDay == program.CurrentDayNo
+                        && (s.Status == "COMPLETED" || s.Status == "SKIPPED"));
+                if (sessionDone)
+                {
+                    processedInstanceIds.Add(program.InstanceId);
+                }
+            }
 
             // Kunin ang UNANG program na HINDI pa tapos/skipped today
-            activeProgram = activePrograms.FirstOrDefault(p => !processedInstanceIds.Contains(p.InstanceId)) 
+            activeProgram = activePrograms.FirstOrDefault(p => !processedInstanceIds.Contains(p.InstanceId))
                         ?? activePrograms.First(); // Fallback: kung tapos na lahat, ipakita ang first program
+        }
+
+        // Meal date: base sa pinaka-nahuhuling ACTIVE program (same as nutrition completion)
+        var mealProgram = activePrograms
+            .OrderBy(p => p.CurrentDayNo)
+            .ThenBy(p => p.InstanceId)
+            .FirstOrDefault();
+
+        var planDate = todayDateOnly;
+        if (mealProgram != null)
+        {
+            planDate = await _context.NtrMealPlanCalendars
+                .Where(c => c.CycleId == mealProgram.CycleNo && c.DayNo == mealProgram.CurrentDayNo)
+                .Select(c => (DateOnly?)c.PlanDate)
+                .FirstOrDefaultAsync() ?? todayDateOnly;
         }
 
         var dashboardData = new DashboardResponseDto
@@ -102,8 +125,8 @@ public class MobileService
         var (bmiValue, bmiStatus) = NutritionCalculator.CalculateBmi((double)(metrics?.CurrentWeightKg ?? 0), (double)(metrics?.CurrentHeightCm ?? 0));
         dashboardData.BmiData = new BmiDataDto { Value = bmiValue, Status = bmiStatus };
 
-        var todayLog = await _context.NtrDailyLogs.FirstOrDefaultAsync(l => l.UserId == userId && l.PlanDate == todayDateOnly);
-        var waterMl = await _context.NtrWaterLogs.Where(w => w.UserId == userId && w.LogDate == todayDateOnly).SumAsync(w => (int?)w.WaterMl) ?? 0;
+        var todayLog = await _context.NtrDailyLogs.FirstOrDefaultAsync(l => l.UserId == userId && l.PlanDate == planDate);
+        var waterMl = await _context.NtrWaterLogs.Where(w => w.UserId == userId && w.LogDate == planDate).SumAsync(w => (int?)w.WaterMl) ?? 0;
         var cycleTarget = await _context.NtrUserCycleTargets.Where(t => t.UserId == userId).OrderByDescending(t => t.CreatedAt).FirstOrDefaultAsync();
 
         int safeTarget = todayLog?.TargetNetCalories ?? (cycleTarget?.DailyTargetNetCalories ?? 2000);
@@ -196,7 +219,7 @@ public class MobileService
     {
         // ── GUARD CLAUSE (Enforce max 3 programs limit) ──
         const int maxPrograms = 3;
-        if(request.SelectedPrograms != null && request.SelectedPrograms.Count > maxPrograms)
+        if (request.SelectedPrograms != null && request.SelectedPrograms.Count > maxPrograms)
         {
             throw new ArgumentException(
                 $"Maximum of {maxPrograms} programs allowed during onboarding for your safety. " +
@@ -445,55 +468,48 @@ public class MobileService
 
                 int safeTemplateId = matchedTemplate?.TemplateId ?? 1;
 
-                // Kinukuha na ang 7 days ONCE lang, hindi na 27 beses sa loob ng loop
-                var firstSelectedProgramName = request.SelectedPrograms?.FirstOrDefault()?.Name?.Trim().ToLower().Replace(" ", "");
-                var seedProgram = await _context.WrkProgramTemplates
-                    .FirstOrDefaultAsync(t => t.ProgramName.Replace(" ", "").ToLower() == firstSelectedProgramName);
+                // Lahat ng selected programs, tamang fitness level
+                var selectedNames = request.SelectedPrograms?
+                    .Select(p => (p.Name ?? "").Trim().ToLower().Replace(" ", ""))
+                    .ToList() ?? new List<string>();
+                var seedLevel = (request.FitnessLevel ?? "Beginner").Trim().ToLower();
 
-                // Fallback to 95 kung hindi mahanap para hindi maputol ang calendar generation
-                int seedProgramId = seedProgram?.ProgramId ?? 95;
+                var seedProgramIds = await _context.WrkProgramTemplates
+                    .Where(t => selectedNames.Contains(t.ProgramName.Replace(" ", "").ToLower())
+                             && (t.FitnessLevel.ToLower() == seedLevel
+                                 || (request.IsRehab && t.FitnessLevel.ToLower() == "rehab level")))
+                    .Select(t => t.ProgramId)
+                    .ToListAsync();
 
-                // HANDLES DUPLICATES AUTOMATICALLY (Iwas "Key: 1" error)
-                // Kunin muna as List, tapos GroupBy para kunin lang ang FIRST occurrence ng bawat DayNo
-                var templateDaysDict = await _context.WrkProgramTemplateDays
-                    .Where(t => t.ProgramId == seedProgramId && t.WeekNo == 1) 
-                    .ToDictionaryAsync(t => t.DayNo);
+                if (!seedProgramIds.Any()) seedProgramIds.Add(95); // existing fallback
+
+                var week1Days = await _context.WrkProgramTemplateDays
+                    .Where(t => seedProgramIds.Contains(t.ProgramId) && t.WeekNo == 1)
+                    .ToListAsync();
+
+                // Workout day kung KAHIT ISA sa programs ay may workout
+                var workoutDayNos = week1Days
+                    .Where(t => !t.DayType.Contains("REST", StringComparison.OrdinalIgnoreCase))
+                    .Select(t => t.DayNo)
+                    .ToHashSet();
 
                 var calendarEntries = new List<NtrMealPlanCalendar>();
                 var today = DateOnly.FromDateTime(DateTime.UtcNow);
 
-                // Day 1
-                calendarEntries.Add(new NtrMealPlanCalendar
+                for (int d = 1; d <= 28; d++)
                 {
-                    CycleId = cycleTarget.CycleId,
-                    PlanDate = today,
-                    WeekNo = 1,
-                    DayNo = 1,
-                    TemplateId = safeTemplateId,
-                    VariationCode = "STD",
-                    Status = "PENDING",
-                    CreatedAt = DateTime.UtcNow,
-                    UpdatedAt = DateTime.UtcNow
-                });
-
-                // Future Days (2-28)
-                for (int d = 2; d <= 28; d++)
-                {
-                    // Ginamit ang dictionary imbes na mag-query ulit sa database (Iwas N+1)
-                    int dayNoKey = ((d - 1) % 7) + 1; // Maps 1-7 repeatedly
-                    var templateDayRecord = templateDaysDict.GetValueOrDefault(dayNoKey);
-                    bool isWorkout = templateDayRecord != null && !templateDayRecord.DayType.Contains("REST");
-
                     calendarEntries.Add(new NtrMealPlanCalendar
                     {
                         CycleId = cycleTarget.CycleId,
                         PlanDate = today.AddDays(d - 1),
                         WeekNo = ((d - 1) / 7) + 1,
                         DayNo = d,
-                        TemplateId = safeTemplateId, // para sa Foreign Key
-                        IsWorkoutDay = isWorkout,
+                        TemplateId = safeTemplateId,
+                        VariationCode = d == 1 ? "STD" : "A",
+                        IsWorkoutDay = workoutDayNos.Contains(((d - 1) % 7) + 1),
                         Status = "PENDING",
-                        CreatedAt = DateTime.UtcNow
+                        CreatedAt = DateTime.UtcNow,
+                        UpdatedAt = DateTime.UtcNow
                     });
                 }
                 _context.NtrMealPlanCalendars.AddRange(calendarEntries);
@@ -584,7 +600,7 @@ public class MobileService
                         instanceWrappers.Add((instance, template));
                     }
 
-                    if (!instanceWrappers.Any()) return new { message = "No valid programs found.", status = "ACTIVE" }; 
+                    if (!instanceWrappers.Any()) return new { message = "No valid programs found.", status = "ACTIVE" };
 
                     _context.UsrUserProgramInstances.AddRange(instanceWrappers.Select(w => w.Instance));
 
@@ -611,14 +627,14 @@ public class MobileService
                     // 2. PRE-FETCH: Kunin ang Workout Pools based sa needed DayTypes
                     var workoutPools = await _context.WrkProgramTemplateDaytypeWorkouts
                         .Include(dw => dw.Workout)
-                        .Where(dw => programIds.Contains(dw.ProgramId) 
+                        .Where(dw => programIds.Contains(dw.ProgramId)
                             && neededDayTypes.Contains(dw.DayType ?? "WORKOUT")
                             && dw.WeekNo == 1)
                         .ToListAsync();
 
                     // Gamitin ang unique list para sa dictionary
                     var workoutPoolDict = workoutPools
-                        .GroupBy(dw => (dw.ProgramId, dw.WeekNo, DayType: dw.DayType ?? "WORKOUT" ))
+                        .GroupBy(dw => (dw.ProgramId, dw.WeekNo, DayType: dw.DayType ?? "WORKOUT"))
                         .ToDictionary(g => g.Key, g => g.ToList());
 
                     var sessionWrappers = new List<(UsrUserWorkoutSession Session, WrkProgramTemplate Template)>();
@@ -631,7 +647,7 @@ public class MobileService
                     {
                         // 1. Create UsrUserWorkoutSession ONLY for Day 1 (Current active session)
                         var dayfirstStructure = dayStructureDict.GetValueOrDefault((wrapper.Template.ProgramId, 1));
-                        var defaultDayType = dayfirstStructure?.DayType ?? "WORKOUT";   
+                        var defaultDayType = dayfirstStructure?.DayType ?? "WORKOUT";
 
                         var session = new UsrUserWorkoutSession
                         {
@@ -702,7 +718,7 @@ public class MobileService
 
                         var warmups = allWarmups
                             .Where(w => warmupNorm.Contains((w.DifficultyLevel ?? "").Trim().ToLower()))
-                            .OrderBy(_=> Random.Shared.Next())
+                            .OrderBy(_ => Random.Shared.Next())
                             .Take(2)
                             .ToList();
 
@@ -721,16 +737,16 @@ public class MobileService
 
                         // ── MAIN WORKOUTS (Using WorkoutPoolSelector for consistency) ──
                         var key = (ProgramId: wrapper.Template.ProgramId, WeekNo: currentWeek, DayType: dayType);
-    
+
                         if (workoutPoolDict.TryGetValue(key, out var dayWorkoutsPool))
                         {
                             // Gumamit ng WorkoutPoolSelector.Pick imbes na manual shuffle/filter
                             var picked = WorkoutPoolSelector.Pick(
-                                dayWorkoutsPool, 
-                                new[] { requestedLevel }, 
-                                targetBurnForSession, 
+                                dayWorkoutsPool,
+                                new[] { requestedLevel },
+                                targetBurnForSession,
                                 logger: _logger);
-                                
+
                             sessionWorkoutsToCreate.AddRange(
                                 WorkoutPoolSelector.BuildSessionWorkouts(wrapper.Session.SessionId, picked, startOrder: order));
                         }
@@ -777,7 +793,7 @@ public class MobileService
                 return new { message = "User not found." };
 
             if (user.Status == "PENDING_ONBOARDING")
-                return new { message = "User data is already cleared. No action taken."};
+                return new { message = "User data is already cleared. No action taken." };
 
             // Sisimulan na ang trasaction dahil may mga dependent child records na kailangang i-delete sa tamang order
             using var tx = await _context.Database.BeginTransactionAsync();

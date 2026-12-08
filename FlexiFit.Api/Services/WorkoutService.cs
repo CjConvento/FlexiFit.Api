@@ -59,8 +59,11 @@ public class WorkoutService
             // REST DAY: Auto-mark WORKOUT only, NOT nutrition
             // Nutrition remains PENDING until user logs meals
 
+            // Resolve first: lahat ng queries sa baba ay dito naka-base
+            var restPlanDate = await ResolvePlanDateAsync(activeProgram.CycleNo, currentDay, todayDateOnly);
+                
             // Handle Rest Day Calendar Logic
-            var restWorkoutCal = await GetWorkoutCalendarAsync(userId, todayDateOnly, activeProgram.InstanceId);
+            var restWorkoutCal = await GetWorkoutCalendarAsync(userId, restPlanDate, activeProgram.InstanceId);
 
             if (restWorkoutCal == null)
             {
@@ -70,7 +73,7 @@ public class WorkoutService
                     InstanceId = activeProgram.InstanceId,
                     DayType = dayDef.DayType,
                     CycleId = activeProgram.CycleNo,
-                    PlanDate = todayDateOnly,
+                    PlanDate = restPlanDate,
                     WeekNo = weekNo,
                     DayNo = currentDay,
                     TemplateId = 1,
@@ -87,7 +90,7 @@ public class WorkoutService
             // TryAdvanceAsync will check both workout + nutrition before advancing
 
             // 3. Try to advance (will only succeed if nutrition is already DONE)
-            await _progressionService.TryAdvanceAsync(userId, todayDateOnly, activeProgram.InstanceId);
+            await _progressionService.TryAdvanceAsync(userId, restPlanDate, activeProgram.InstanceId);
 
             return WorkoutMapper.BuildRestDayDto(currentDay, activeProgram.Program?.FitnessLevel, programDto);
         }
@@ -586,7 +589,7 @@ public class WorkoutService
         if (existingCalendar != null) return;
 
         // Derive from Day 1 anchor instead of DateTime.UtcNow
-        var day1 = await _context.NtrMealPlanCalendars
+        var day1 = await _context.NtrMealPlanCalendars.AsNoTracking()
             .AsNoTracking()
             .FirstOrDefaultAsync(c => c.CycleId == cycleNo && c.DayNo == 1);
         var baseDate = day1?.PlanDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
