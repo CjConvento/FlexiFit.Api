@@ -293,7 +293,7 @@ public class WorkoutService
     /// Handles the complete logic for completing/skipping a workout session.
     /// MULTI-PROGRAM SAFE: Per-instance ang lahat ng checks at advancement.
     /// </summary>
-        public async Task<WorkoutSessionResultDto> CompleteSessionAsync(int userId, WorkoutSessionCompleteDto req, DateOnly todayDateOnly)
+    public async Task<WorkoutSessionResultDto> CompleteSessionAsync(int userId, WorkoutSessionCompleteDto req, DateOnly todayDateOnly)
     {
         bool isSkipped = req.Status.ToUpper() == "SKIPPED";
 
@@ -581,12 +581,30 @@ public class WorkoutService
     // ── Private Helpers (Moved from Controller) ──────────────────────────────
     private async Task EnsureCalendarEntryExistsAsync(int cycleNo, int dayNo, int currentDayNo, bool isRestDay)
     {
-        var existingCalendar = await _context.NtrMealPlanCalendars.FirstOrDefaultAsync(c => c.CycleId == cycleNo && c.DayNo == dayNo);
-        if (existingCalendar == null)
+        var existingCalendar = await _context.NtrMealPlanCalendars.
+            FirstOrDefaultAsync(c => c.CycleId == cycleNo && c.DayNo == dayNo);
+        if (existingCalendar != null) return;
+
+        // Derive from Day 1 anchor instead of DateTime.UtcNow
+        var day1 = await _context.NtrMealPlanCalendars
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.CycleId == cycleNo && c.DayNo == 1);
+        var baseDate = day1?.PlanDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
+
+        _context.NtrMealPlanCalendars.Add(new NtrMealPlanCalendar
         {
-            _context.NtrMealPlanCalendars.Add(new NtrMealPlanCalendar { CycleId = cycleNo, PlanDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(dayNo - currentDayNo)), WeekNo = ((dayNo - 1) / 7) + 1, DayNo = dayNo, TemplateId = 1, VariationCode = "A", IsWorkoutDay = !isRestDay, Status = isRestDay ? "DONE" : "PENDING", CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow });
-            await _context.SaveChangesAsync();
-        }
+            CycleId = cycleNo,
+            PlanDate = baseDate.AddDays(dayNo - 1),  // pure arithmetic from Day 1
+            WeekNo = ((dayNo - 1) / 7) + 1,
+            DayNo = dayNo,
+            TemplateId = 1,
+            VariationCode = "A",
+            IsWorkoutDay = !isRestDay,
+            Status = isRestDay ? "DONE" : "PENDING",
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        });
+        await _context.SaveChangesAsync();
     }
 
     private async Task UpsertActivitySummaryAsync(int userId, DateOnly logDate, int caloriesBurned, int totalMinutes)

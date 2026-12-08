@@ -570,7 +570,7 @@ public class NutritionService
 
         foreach (var program in activePrograms)
         {
-            await _programProgressionService.TryAdvanceAsync(userId, todayDateOnly, program.InstanceId);
+            await _programProgressionService.TryAdvanceAsync(userId, targetDate, program.InstanceId);
         }
 
         return new
