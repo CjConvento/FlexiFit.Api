@@ -221,7 +221,7 @@ public class MobileService
                 if (user != null)
                 {
                     // A. UPDATE MAIN USER TABLE (KUNG MAY LAMAN ANG REQUEST)
-                    // Kung empty string ("") ang pinasa ng mobile, HINDI natin o-overwrite si "cj" sa SQL.
+                    // Kung empty string ("") ang pinasa ng mobile, HINDI natin o-overwrite si eq."cj" sa SQL.
                     if (!string.IsNullOrWhiteSpace(request.Name))
                     {
                         user.Name = request.Name;
@@ -237,7 +237,7 @@ public class MobileService
                     _context.Entry(user).State = EntityState.Modified;
 
                     // B. UPDATE PROFILE TABLE (PARA SA DASHBOARD DISPLAY)
-                    // DITO ANG MAGIC: Kung walang input sa onboarding, hiramin si "cj" at "cy" sa User table.
+                    // DITO ANG MAGIC: Kung walang input sa onboarding, hiramin si eq."cj" at "cy" sa User table.
                     profile.Name = !string.IsNullOrWhiteSpace(request.Name) ? request.Name : user.Name;
                     profile.Username = !string.IsNullOrWhiteSpace(request.Username) ? request.Username : user.Username;
                 }
@@ -487,7 +487,7 @@ public class MobileService
                     calendarEntries.Add(new NtrMealPlanCalendar
                     {
                         CycleId = cycleTarget.CycleId,
-                        PlanDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(d - 1)),
+                        PlanDate = today.AddDays(d - 1),
                         WeekNo = ((d - 1) / 7) + 1,
                         DayNo = d,
                         TemplateId = safeTemplateId, // para sa Foreign Key
