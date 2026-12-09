@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using System.Reflection;
 
 namespace FlexiFit.Api.Extensions;
 
@@ -102,6 +103,25 @@ public static class PipelineExtensions
         app.UseAuthorization(); 
 
         app.MapControllers();
+
+        // =======================================================
+        // DEPLOYMENT VERIFICATION (COMMIT HASH & PID)
+        // =======================================================
+        var infoVersion = Assembly.GetExecutingAssembly()
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
+        var commitHash = infoVersion.Contains('+') ? infoVersion.Split('+')[1] : infoVersion;
+
+        // Lalabas ito sa logs pag nag-start ang app
+        appLogger.LogInformation("FlexiFit API started | PID: {Pid} | Commit: {Commit}", Environment.ProcessId, commitHash);
+
+        // Live Verification Endpoint
+        app.MapGet("/version", () => Results.Ok(new
+        {
+            status = "ok",
+            commit = commitHash,
+            pid = Environment.ProcessId
+        }));
+
         app.Run();
     }
 }

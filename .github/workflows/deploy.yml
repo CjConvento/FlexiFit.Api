@@ -17,10 +17,19 @@ jobs:
       with:
         dotnet-version: '8.0.x'
 
+    - name: Get Latest Commit Hash
+      id: git
+      run: echo "COMMIT_SHA=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+
     - name: Compile and Publish .NET API
 
-      # Explicit --no-self-contained para siguradong DLLs lang (~20MB) at hindi isama ang runtime.
-      run: dotnet publish "FlexiFit.Api/FlexiFit.Api.csproj" -c Release --no-self-contained -o ./publish
+      # Itatatak ang exact commit hash sa loob ng DLL
+      run: |
+        dotnet publish "FlexiFit.Api/FlexiFit.Api.csproj" \
+          -c Release \
+          --no-self-contained \
+          -p:SourceRevisionId=${{ steps.git.outputs.COMMIT_SHA }} \
+          -o ./publish
 
     - name: Compress Build Artifacts (ZIP)
 
@@ -28,21 +37,51 @@ jobs:
       # Iwas sa nested folder na `www/publish/FlexiFit.Api.dll` sa server.
       run: cd publish && zip -r ../publish.zip .
 
-    - name: Automated SFTP Upload, Unzip, and Cleanup
+    - name: Automated SFTP Upload, Unzip, and Auto-Restart
       env:
         SSHPASS: '${{ secrets.ALWAYSDATA_SSH_PASSWORD }}'
         SSH_USER: 'flexifitapi'
         SSH_HOST: 'ssh-flexifitapi.alwaysdata.net'
+        API_KEY: '${{ secrets.ALWAYSDATA_API_KEY }}'
+        SITE_ID: '1090302'
 
       run: |
         sudo apt-get update && sudo apt-get install -y sshpass
 
-        echo "Uploading build artifacts..."
+        echo "Uploading commit ${{ steps.git.outputs.COMMIT_SHA }}..."
         sshpass -e scp -4 -o StrictHostKeyChecking=no ./publish.zip ${SSH_USER}@${SSH_HOST}:~/
 
-        echo "Cleaning old files and extracting new build on server..."
-        sshpass -e ssh -4 -o StrictHostKeyChecking=no ${SSH_USER}@${SSH_HOST} "rm -rf ~/www/* && unzip -o ~/publish.zip -d ~/www && rm ~/publish.zip"
+        echo "Updating files on server..."
+        sshpass -e ssh -4 -o StrictHostKeyChecking=no ${SSH_USER}@${SSH_HOST} "
+          rm -rf ~/www/* && \
+          unzip -o ~/publish.zip -d ~/www && \
+          rm ~/publish.zip
+        "
 
-        echo "Deployment successful! Files updated in ~/www"
+        echo "Triggering restart via AlwaysData REST API..."
+        curl -X POST --basic --user "${API_KEY} account=${SSH_USER}:" https://api.alwaysdata.com/v1/site/${SITE_ID}/restart/
 
+    - name: Guarantee Check - Verify Live Commit on Latest Process
+      env:
+        EXPECTED_COMMIT: '${{ steps.git.outputs.COMMIT_SHA }}'
+        VERSION_URL: 'https://flexifitapi.alwaysdata.net/version' 
+      run: |
+        echo "Waiting 10 seconds for new PID to boot..."
+        sleep 10
+
+        for i in 1 2 3; do
+          RESPONSE=$(curl -s "$VERSION_URL")
+          echo "Attempt $i response: $RESPONSE"
+
+          if echo "$RESPONSE" | grep -q "\"commit\":\"$EXPECTED_COMMIT\""; then
+            echo "✅ GUARANTEED: Latest process is running latest commit ($EXPECTED_COMMIT)!"
+            exit 0
+          fi
+
+          echo "Not updated yet, retrying in 5 seconds..."
+          sleep 5
+        done
+
+        echo "❌ FAILED: Live server is NOT running commit $EXPECTED_COMMIT!"
+        exit 1
 
