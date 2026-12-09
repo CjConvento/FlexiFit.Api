@@ -51,6 +51,7 @@ public class NutritionService
 
         // Ginamit ang ACTUAL PlanDate ng calendar row
         var targetDate = calendarDay.PlanDate;
+        var variationCode = NutritionCalculator.GetVariationCode(calendarDay.WeekNo);
 
         var dailyLog = await _db.NtrDailyLogs
             .Include(d => d.NtrDailyMealLogs)
@@ -61,7 +62,7 @@ public class NutritionService
         // Fetch meal groups (reusing existing method)
         var mealGroups = await GetMealGroupsAsync(
             dailyLog.DailyLogId, calendarDay.TemplateId, calendarDay.DayNo,
-            calendarDay.VariationCode, baseUrl);
+            variationCode, baseUrl);
 
         var target = latestCycle;
 
@@ -125,6 +126,7 @@ public class NutritionService
 
         // Use the calendar's actual PlanDate for the rest of the queries
         var targetDate = calendarDay.PlanDate;
+        var variationCode = NutritionCalculator.GetVariationCode(calendarDay.WeekNo);
 
         var dailyLog = await _db.NtrDailyLogs
             .Include(d => d.NtrDailyMealLogs)
@@ -160,7 +162,7 @@ public class NutritionService
 
         if (existingItemCount == 0)
         {
-            await SeedDailyMealsAsync(userId, dailyLog.DailyLogId, dailyLog.TargetNetCalories);
+            await SeedDailyMealsAsync(userId, dailyLog.DailyLogId, dailyLog.TargetNetCalories, calendarDay, variationCode);
 
             // Reload dailyLog to ensure NtrDailyMealLogs are included after seeding
             dailyLog = await _db.NtrDailyLogs
@@ -180,7 +182,7 @@ public class NutritionService
 
         var mealGroups = await GetMealGroupsAsync(
             dailyLog.DailyLogId, calendarDay.TemplateId, calendarDay.DayNo,
-            calendarDay.VariationCode, baseUrl);
+            variationCode, baseUrl);
 
         var waterTotal = await _db.NtrWaterLogs
             .Where(w => w.UserId == userId && w.LogDate == targetDate)
@@ -481,11 +483,88 @@ public class NutritionService
     }
 
     /// <summary>
-    /// Seeds daily meals based on user profile and macro targets.
+    /// Seeds the calendar's meal-plan variation, falling back to generated meals if no template items are available.
     /// </summary>
-    public async Task SeedDailyMealsAsync(int userId, int dailyLogId, decimal targetIntakeCalories)
+    public async Task SeedDailyMealsAsync(
+        int userId,
+        int dailyLogId,
+        decimal targetIntakeCalories,
+        NtrMealPlanCalendar calendarDay,
+        string variationCode)
     {
         _logger.LogInformation("Seeding meals: UserId={UserId}, DailyLogId={DailyLogId}", userId, dailyLogId);
+
+        var templateDay = await _db.NtrTemplateDays
+            .Include(day => day.NtrTemplateDayMeals)
+                .ThenInclude(meal => meal.NtrTemplateMealItems)
+                    .ThenInclude(item => item.Food)
+                        .ThenInclude(food => food.FoodAllergies)
+            .FirstOrDefaultAsync(day =>
+                day.TemplateId == calendarDay.TemplateId
+                && day.DayNo == calendarDay.DayNo
+                && day.VariationCode == variationCode);
+
+        var allergyIds = await _db.NtrUserAllergies
+            .Where(allergy => allergy.UserId == userId)
+            .Select(allergy => allergy.AllergyId)
+            .ToListAsync();
+
+        var templateItems = templateDay?.NtrTemplateDayMeals
+            .SelectMany(meal => meal.NtrTemplateMealItems)
+            .Where(item => item.Food.IsActive
+                && !item.Food.FoodAllergies.Any(allergy => allergyIds.Contains(allergy.AllergyId)))
+            .ToList() ?? new List<NtrTemplateMealItem>();
+
+        if (templateItems.Count > 0)
+        {
+            var mealTotals = new Dictionary<string, (int Calories, decimal Protein, decimal Carbs, decimal Fats)>();
+            foreach (var templateItem in templateItems)
+            {
+                string mealType = templateItem.TemplateMeal.MealType;
+                decimal quantity = templateItem.DefaultQty;
+                var itemLog = new NtrDailyMealItemLog
+                {
+                    DailyLogId = dailyLogId,
+                    MealType = mealType,
+                    FoodId = templateItem.FoodId,
+                    Qty = quantity,
+                    IsAddon = templateItem.IsOptionalAddon,
+                    Calories = templateItem.Food.Calories * quantity,
+                    ProteinG = templateItem.Food.ProteinG * quantity,
+                    CarbsG = templateItem.Food.CarbsG * quantity,
+                    FatsG = templateItem.Food.FatsG * quantity,
+                    SortOrder = templateItem.SortOrder
+                };
+                _db.NtrDailyMealItemLogs.Add(itemLog);
+
+                var current = mealTotals.GetValueOrDefault(mealType);
+                mealTotals[mealType] = (
+                    current.Calories + (int)itemLog.Calories,
+                    current.Protein + itemLog.ProteinG,
+                    current.Carbs + itemLog.CarbsG,
+                    current.Fats + itemLog.FatsG);
+            }
+
+            foreach (var (mealType, totals) in mealTotals)
+            {
+                _db.NtrDailyMealLogs.Add(new NtrDailyMealLog
+                {
+                    DailyLogId = dailyLogId,
+                    MealType = mealType,
+                    Calories = totals.Calories,
+                    ProteinG = totals.Protein,
+                    CarbsG = totals.Carbs,
+                    FatsG = totals.Fats
+                });
+            }
+
+            await _db.SaveChangesAsync();
+            return;
+        }
+
+        _logger.LogWarning(
+            "No usable template meals found for template {TemplateId}, day {DayNo}, variation {VariationCode}; using generated meals.",
+            calendarDay.TemplateId, calendarDay.DayNo, variationCode);
 
         var nutProfile = await _db.NtrUserNutritionProfiles.FirstOrDefaultAsync(p => p.UserId == userId);
         var userProfile = await _db.UsrUserProfiles.FirstOrDefaultAsync(p => p.UserId == userId);

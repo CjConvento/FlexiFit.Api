@@ -505,7 +505,7 @@ public class MobileService
                         WeekNo = ((d - 1) / 7) + 1,
                         DayNo = d,
                         TemplateId = safeTemplateId,
-                        VariationCode = d == 1 ? "STD" : "A",
+                        VariationCode = NutritionCalculator.GetVariationCode(((d - 1) / 7) + 1),
                         IsWorkoutDay = workoutDayNos.Contains(((d - 1) % 7) + 1),
                         Status = "PENDING",
                         CreatedAt = DateTime.UtcNow,
