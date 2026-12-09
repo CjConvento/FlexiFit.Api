@@ -159,7 +159,8 @@ public class NutritionService
 
         if (existingItemCount == 0)
         {
-            await SeedDailyMealsAsync(userId, dailyLog.DailyLogId, dailyLog.TargetNetCalories);
+            await SeedDailyMealsAsync(userId, dailyLog.DailyLogId, dailyLog.TargetNetCalories, 
+                dayNo: calendarDay.DayNo, templateId: calendarDay.TemplateId);
 
             // Reload dailyLog to ensure NtrDailyMealLogs are included after seeding
             dailyLog = await _db.NtrDailyLogs
@@ -484,45 +485,37 @@ public class NutritionService
     /// <summary>
     /// Seeds daily meals based on user profile and macro targets.
     /// </summary>
-    public async Task SeedDailyMealsAsync(int userId, int dailyLogId, decimal targetIntakeCalories)
+    public async Task SeedDailyMealsAsync(
+        int userId, 
+        int dailyLogId, 
+        decimal targetIntakeCalories,
+        int dayNo,
+        int templateId,
+        bool saveChanges = true)
     {
-        _logger.LogInformation("Seeding meals: UserId={UserId}, DailyLogId={DailyLogId}", userId, dailyLogId);
+        _logger.LogInformation("Seeding meals: UserId={UserId}, DailyLogId={DailyLogId}, DayNo={DayNo}, TemplateId={TemplateId}", userId, dailyLogId, dayNo, templateId);
 
-        // 1. Kunin ang DailyLog at CalendarDay para malaman ang DayNo at TemplateId
-        var dailyLog = await _db.NtrDailyLogs.FirstOrDefaultAsync(d => d.DailyLogId == dailyLogId);
-        if (dailyLog == null) return;
+        // 1. Kalkulahin ang Variation Code (A, B, C, D) base sa Week No
+        string variationCode = GetVariationCodeForDay(dayNo);
 
-        var calendarDay = await _db.NtrMealPlanCalendars
-            .FirstOrDefaultAsync(c => c.CycleId == dailyLog.CycleId && c.PlanDate == dailyLog.PlanDate);
-
-        if (calendarDay == null)
-        {
-            _logger.LogWarning("No calendar day found for CycleId {CycleId}, Date {Date}. Falling back.", dailyLog.CycleId, dailyLog.PlanDate);
-            await FallbackToGeneratorAsync(userId, dailyLogId);
-            return;
-        }
-
-        // 2. Kalkulahin ang Variation Code (A, B, C, D) base sa Week No
-        string variationCode = GetVariationCodeForDay(calendarDay.DayNo);
-
-
-        // 3. Hanapin ang Template Day kasama ang mga Meals at Items (Eager Loading)
+        // 2. Hanapin ang Template Day kasama ang mga Meals at Items (Eager Loading)
         var templateDay = await _db.NtrTemplateDays
             .Include(td => td.NtrTemplateDayMeals)
                 .ThenInclude(tdm => tdm.NtrTemplateMealItems)
                     .ThenInclude(tmi => tmi.Food)
-            .FirstOrDefaultAsync(td => td.TemplateId == calendarDay.TemplateId
-                                    && td.DayNo == calendarDay.DayNo
+            .FirstOrDefaultAsync(td => td.TemplateId == templateId
+                                    && td.DayNo == dayNo
                                     && td.VariationCode == variationCode);
 
         if (templateDay == null)
         {
-            _logger.LogWarning("No template day found for Variation {Code}, Day {DayNo}. Falling back.", variationCode, calendarDay.DayNo);
-            await FallbackToGeneratorAsync(userId, dailyLogId);
+            _logger.LogWarning("No template day found for Variation {Code}, Day {DayNo}, TemplateId {TemplateId}. Falling back.", variationCode, dayNo, templateId);
+            
+            await FallbackToGeneratorAsync(userId, dailyLogId, saveChanges);
             return;
         }
 
-        // 4. Kunin ang mga Allergies ng User
+        // 3. Kunin ang mga Allergies ng User
         var userAllergyIds = await _db.NtrUserAllergies
             .Where(ua => ua.UserId == userId)
             .Select(ua => ua.AllergyId)
@@ -532,7 +525,7 @@ public class NutritionService
         var itemLogsToAdd = new List<NtrDailyMealItemLog>();
         bool hasValidMeals = false;
 
-        // 5. I-process ang bawat meal (Breakfast, Lunch, Snacks, Dinner)
+        // 4. I-process ang bawat meal (Breakfast, Lunch, Snacks, Dinner)
         foreach (var tMeal in templateDay.NtrTemplateDayMeals)
         {
             // I-filter: Dapat Active ang food at HINDI kasama sa allergies ng user
@@ -593,19 +586,23 @@ public class NutritionService
             });
         }
 
-        // 6. Kung wala talagang naging valid na meal (e.g., na-filter lahat), mag-fallback
+        // 5. Kung wala talagang naging valid na meal (e.g., na-filter lahat), mag-fallback
         if (!hasValidMeals)
         {
             _logger.LogWarning("No usable template meals found after filtering for UserId={UserId}. Falling back.", userId);
-            await FallbackToGeneratorAsync(userId, dailyLogId);
+            await FallbackToGeneratorAsync(userId, dailyLogId, saveChanges);
             return;
         }
 
-        // 7. I-save sa Database
+        // 6. I-save sa Database
         if (mealLogsToAdd.Any()) _db.NtrDailyMealLogs.AddRange(mealLogsToAdd);
         if (itemLogsToAdd.Any()) _db.NtrDailyMealItemLogs.AddRange(itemLogsToAdd);
         
-        await _db.SaveChangesAsync();
+         if (saveChanges)
+        {
+            await _db.SaveChangesAsync();
+        }
+
         _logger.LogInformation("Successfully seeded {MealCount} meals and {ItemCount} items from template.", mealLogsToAdd.Count, itemLogsToAdd.Count);
     }
 
@@ -708,7 +705,7 @@ public class NutritionService
     // PRIVATE HELPER METHODS
     //==========================================
 
-    private async Task FallbackToGeneratorAsync(int userId, int dailyLogId)
+    private async Task FallbackToGeneratorAsync(int userId, int dailyLogId, bool saveChanges = true)
     {
         _logger.LogInformation("Fallback triggered: Generating meals programmatically for DailyLogId={DailyLogId}", dailyLogId);
 
@@ -742,7 +739,10 @@ public class NutritionService
                 FatsG = totals.fats
             });
         }
-        await _db.SaveChangesAsync();
+        if (saveChanges)
+        {
+            await _db.SaveChangesAsync();
+        }
     }
 
     private string GetVariationCodeForDay(int dayNo)

@@ -18,6 +18,7 @@ public class MobileService
     private readonly MealPlanGenerator _mealPlanGenerator;
     private readonly ProgramService _programService;
     private readonly WorkoutPoolSelector _poolSelector;
+    private readonly NutritionService _nutritionService;    
 
     public MobileService(
         FlexiFitDbContext context,
@@ -27,7 +28,8 @@ public class MobileService
         NutritionCalculator nutritionCalculator,
         MealPlanGenerator mealPlanGenerator,
         ProgramService programService,
-        WorkoutPoolSelector poolSelector)
+        WorkoutPoolSelector poolSelector,
+        NutritionService nutritionService)
     {
         _context = context;
         _contextFactory = contextFactory;
@@ -37,6 +39,7 @@ public class MobileService
         _mealPlanGenerator = mealPlanGenerator;
         _programService = programService;
         _poolSelector = poolSelector;
+        _nutritionService = nutritionService;
     }
 
     // ── 1. BOOTSTRAP ──────────────────────────────────────────────
@@ -518,31 +521,19 @@ public class MobileService
                 }
                 _context.NtrMealPlanCalendars.AddRange(calendarEntries);
 
-                // --- 7. MACRO-BALANCED MEAL SEEDING --- (Added to Context, No Save Yet)
-                var seedResult = await _mealPlanGenerator.GenerateForDayAsync(
-                    userId: userId,
-                    dailyLogId: dailyLog.DailyLogId,
-                    targets: macros);
-
-                if (seedResult.ItemLogs.Any())
-                    _context.NtrDailyMealItemLogs.AddRange(seedResult.ItemLogs);
-
-                foreach (var (mealCode, totals) in seedResult.MealSummaries)
-                {
-                    _context.NtrDailyMealLogs.Add(new NtrDailyMealLog
-                    {
-                        DailyLogId = dailyLog.DailyLogId,
-                        MealType = mealCode,
-                        Calories = totals.cal,
-                        ProteinG = totals.prot,
-                        CarbsG = totals.carb,
-                        FatsG = totals.fats
-                    });
-                }
+                // --- 7. TEMPLATE-BASED MEAL SEEDING (deterministic — matches template) ---
+                await _nutritionService.SeedDailyMealsAsync(
+                    userId,
+                    dailyLog.DailyLogId,
+                    (decimal)calorieTarget,
+                    dayNo: 1,
+                    templateId: safeTemplateId,
+                    saveChanges: false);
 
                 // ==========================================
                 // BATCH 3: PROGRAM INSTANCES
                 // ==========================================
+                
                 // --- 5. WORKOUT ACTIVATION (OPTIMIZED 4: Iwas Workout N+1 at Excessive Saves) ---
                 if (request.SelectedPrograms != null && request.SelectedPrograms.Any())
                 {
