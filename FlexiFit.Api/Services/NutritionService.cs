@@ -60,8 +60,7 @@ public class NutritionService
 
         // Fetch meal groups (reusing existing method)
         var mealGroups = await GetMealGroupsAsync(
-            dailyLog.DailyLogId, calendarDay.TemplateId, calendarDay.DayNo,
-            calendarDay.VariationCode, baseUrl);
+            dailyLog.DailyLogId, calendarDay.TemplateId, calendarDay.DayNo, baseUrl);
 
         var target = latestCycle;
 
@@ -179,8 +178,7 @@ public class NutritionService
         string templateName = NutritionCalculator.GetTemplateNameFromDietaryType(userProfile?.DietaryType);
 
         var mealGroups = await GetMealGroupsAsync(
-            dailyLog.DailyLogId, calendarDay.TemplateId, calendarDay.DayNo,
-            calendarDay.VariationCode, baseUrl);
+            dailyLog.DailyLogId, calendarDay.TemplateId, calendarDay.DayNo, baseUrl);
 
         var waterTotal = await _db.NtrWaterLogs
             .Where(w => w.UserId == userId && w.LogDate == targetDate)
@@ -225,8 +223,11 @@ public class NutritionService
     /// <summary>
     /// Fetches and maps meal groups for a specific daily log.
     /// </summary>
-    public async Task<List<MealGroupDto>> GetMealGroupsAsync(int dailyLogId, int templateId, int dayNo, string variationCode, string baseUrl)
+    public async Task<List<MealGroupDto>> GetMealGroupsAsync(int dailyLogId, int templateId, int dayNo, string baseUrl)
     {
+        // GetVariationCode calculated based on the week number (A, B, C, D)
+        string variationCode = GetVariationCodeForDay(dayNo);
+
         var mealGroups = new List<MealGroupDto>();
 
         // 1. Get the template day that was used for seeding (matching the calendar)
@@ -436,14 +437,14 @@ public class NutritionService
 
     public async Task<WaterResponse> GetWaterTodayAsync(int userId)
     {
-        var today = await GetCurrentPlanDateAsync(userId); 
+        var today = await GetCurrentPlanDateAsync(userId);
         var waterLog = await _db.NtrWaterLogs.FirstOrDefaultAsync(w => w.UserId == userId && w.LogDate == today);
         return new WaterResponse { WaterMl = waterLog?.WaterMl ?? 0 };
     }
 
     public async Task ResetWaterAsync(int userId)
     {
-        var today = await GetCurrentPlanDateAsync(userId); 
+        var today = await GetCurrentPlanDateAsync(userId);
         var waterLog = await _db.NtrWaterLogs.FirstOrDefaultAsync(w => w.UserId == userId && w.LogDate == today);
 
         if (waterLog != null)
@@ -487,36 +488,125 @@ public class NutritionService
     {
         _logger.LogInformation("Seeding meals: UserId={UserId}, DailyLogId={DailyLogId}", userId, dailyLogId);
 
-        var nutProfile = await _db.NtrUserNutritionProfiles.FirstOrDefaultAsync(p => p.UserId == userId);
-        var userProfile = await _db.UsrUserProfiles.FirstOrDefaultAsync(p => p.UserId == userId);
-        var latestMetric = await _db.UsrUserMetrics.Where(m => m.UserId == userId).OrderByDescending(m => m.RecordedAt).FirstOrDefaultAsync();
+        // 1. Kunin ang DailyLog at CalendarDay para malaman ang DayNo at TemplateId
+        var dailyLog = await _db.NtrDailyLogs.FirstOrDefaultAsync(d => d.DailyLogId == dailyLogId);
+        if (dailyLog == null) return;
 
-        double weight = (double)(latestMetric?.CurrentWeightKg ?? nutProfile?.WeightKg ?? 70m);
-        double height = (double)(nutProfile?.HeightCm ?? 170m);
-        int age = (int)(nutProfile?.Age ?? 25);
-        string gender = userProfile?.Gender ?? "MALE";
-        string activityLevel = nutProfile?.ActivityLevel ?? "SEDENTARY";
-        string goal = nutProfile?.NutritionGoal ?? "MAINTAIN";
-        string dietaryType = nutProfile?.DietaryType ?? "BALANCED";
+        var calendarDay = await _db.NtrMealPlanCalendars
+            .FirstOrDefaultAsync(c => c.CycleId == dailyLog.CycleId && c.PlanDate == dailyLog.PlanDate);
 
-        var targets = _nutritionCalculator.Calculate(weight, height, age, gender, activityLevel, goal, dietaryType, 0);
-        var seedResult = await _mealPlanGenerator.GenerateForDayAsync(userId, dailyLogId, targets);
-
-        if (seedResult.ItemLogs.Any()) _db.NtrDailyMealItemLogs.AddRange(seedResult.ItemLogs);
-
-        foreach (var (mealCode, totals) in seedResult.MealSummaries)
+        if (calendarDay == null)
         {
-            _db.NtrDailyMealLogs.Add(new NtrDailyMealLog
+            _logger.LogWarning("No calendar day found for CycleId {CycleId}, Date {Date}. Falling back.", dailyLog.CycleId, dailyLog.PlanDate);
+            await FallbackToGeneratorAsync(userId, dailyLogId);
+            return;
+        }
+
+        // 2. Kalkulahin ang Variation Code (A, B, C, D) base sa Week No
+        string variationCode = GetVariationCodeForDay(calendarDay.DayNo);
+
+
+        // 3. Hanapin ang Template Day kasama ang mga Meals at Items (Eager Loading)
+        var templateDay = await _db.NtrTemplateDays
+            .Include(td => td.NtrTemplateDayMeals)
+                .ThenInclude(tdm => tdm.NtrTemplateMealItems)
+                    .ThenInclude(tmi => tmi.Food)
+            .FirstOrDefaultAsync(td => td.TemplateId == calendarDay.TemplateId
+                                    && td.DayNo == calendarDay.DayNo
+                                    && td.VariationCode == variationCode);
+
+        if (templateDay == null)
+        {
+            _logger.LogWarning("No template day found for Variation {Code}, Day {DayNo}. Falling back.", variationCode, calendarDay.DayNo);
+            await FallbackToGeneratorAsync(userId, dailyLogId);
+            return;
+        }
+
+        // 4. Kunin ang mga Allergies ng User
+        var userAllergyIds = await _db.NtrUserAllergies
+            .Where(ua => ua.UserId == userId)
+            .Select(ua => ua.AllergyId)
+            .ToListAsync();
+
+        var mealLogsToAdd = new List<NtrDailyMealLog>();
+        var itemLogsToAdd = new List<NtrDailyMealItemLog>();
+        bool hasValidMeals = false;
+
+        // 5. I-process ang bawat meal (Breakfast, Lunch, Snacks, Dinner)
+        foreach (var tMeal in templateDay.NtrTemplateDayMeals)
+        {
+            // I-filter: Dapat Active ang food at HINDI kasama sa allergies ng user
+            var validItems = tMeal.NtrTemplateMealItems
+                .Where(tmi => tmi.Food.IsActive &&
+                            !tmi.Food.FoodAllergies.Any(fa => userAllergyIds.Contains(fa.AllergyId)))
+                .OrderBy(tmi => tmi.SortOrder)
+                .ToList();
+
+            if (!validItems.Any())
+            {
+                _logger.LogWarning("No valid items for MealType {MealType} after filtering. Skipping this meal.", tMeal.MealType);
+                continue; 
+            }
+
+            hasValidMeals = true;
+            decimal totalCal = 0, totalProt = 0, totalCarb = 0, totalFat = 0;
+            int sortOrder = 1;
+
+            // I-build ang Item Logs para sa meal na ito
+            foreach (var item in validItems)
+            {
+                var qty = item.DefaultQty;
+                var cal = item.Food.Calories * qty;
+                var prot = item.Food.ProteinG * qty;
+                var carb = item.Food.CarbsG * qty;
+                var fat = item.Food.FatsG * qty;
+
+                totalCal += cal;
+                totalProt += prot;
+                totalCarb += carb;
+                totalFat += fat;
+
+                itemLogsToAdd.Add(new NtrDailyMealItemLog
+                {
+                    DailyLogId = dailyLogId,
+                    MealType = tMeal.MealType,
+                    FoodId = item.FoodId,
+                    Qty = qty,
+                    IsAddon = item.IsOptionalAddon,
+                    Calories = cal,
+                    ProteinG = prot,
+                    CarbsG = carb,
+                    FatsG = fat,
+                    SortOrder = sortOrder++
+                });
+            }
+
+            // I-build ang Meal Log (Summary) para sa meal na ito
+            mealLogsToAdd.Add(new NtrDailyMealLog
             {
                 DailyLogId = dailyLogId,
-                MealType = mealCode,
-                Calories = totals.cal,
-                ProteinG = totals.prot,
-                CarbsG = totals.carb,
-                FatsG = totals.fats
+                MealType = tMeal.MealType,
+                Calories = (int)totalCal,
+                ProteinG = totalProt,
+                CarbsG = totalCarb,
+                FatsG = totalFat
             });
         }
+
+        // 6. Kung wala talagang naging valid na meal (e.g., na-filter lahat), mag-fallback
+        if (!hasValidMeals)
+        {
+            _logger.LogWarning("No usable template meals found after filtering for UserId={UserId}. Falling back.", userId);
+            await FallbackToGeneratorAsync(userId, dailyLogId);
+            return;
+        }
+
+        // 7. I-save sa Database
+        if (mealLogsToAdd.Any()) _db.NtrDailyMealLogs.AddRange(mealLogsToAdd);
+        if (itemLogsToAdd.Any()) _db.NtrDailyMealItemLogs.AddRange(itemLogsToAdd);
+        
         await _db.SaveChangesAsync();
+        _logger.LogInformation("Successfully seeded {MealCount} meals and {ItemCount} items from template.", mealLogsToAdd.Count, itemLogsToAdd.Count);
     }
 
     /// <summary>
@@ -612,5 +702,52 @@ public class NutritionService
                 goalMet = dailyLog.GoalMet
             }
         };
+    }
+
+    //==========================================
+    // PRIVATE HELPER METHODS
+    //==========================================
+
+    private async Task FallbackToGeneratorAsync(int userId, int dailyLogId)
+    {
+        _logger.LogInformation("Fallback triggered: Generating meals programmatically for DailyLogId={DailyLogId}", dailyLogId);
+
+        var nutProfile = await _db.NtrUserNutritionProfiles.FirstOrDefaultAsync(p => p.UserId == userId);
+        var userProfile = await _db.UsrUserProfiles.FirstOrDefaultAsync(p => p.UserId == userId);
+        var latestMetric = await _db.UsrUserMetrics.Where(m => m.UserId == userId).OrderByDescending(m => m.RecordedAt).FirstOrDefaultAsync();
+
+        double weight = (double)(latestMetric?.CurrentWeightKg ?? nutProfile?.WeightKg ?? 70m);
+        double height = (double)(nutProfile?.HeightCm ?? 170m);
+        int age = (int)(nutProfile?.Age ?? 25);
+        string gender = userProfile?.Gender ?? "MALE";
+        string activityLevel = nutProfile?.ActivityLevel ?? "SEDENTARY";
+        string goal = nutProfile?.NutritionGoal ?? "MAINTAIN";
+        string dietaryType = nutProfile?.DietaryType ?? "BALANCED";
+
+        var targets = _nutritionCalculator.Calculate(weight, height, age, gender, activityLevel, goal, dietaryType, 0);
+        var seedResult = await _mealPlanGenerator.GenerateForDayAsync(userId, dailyLogId, targets);
+
+        if (seedResult.ItemLogs.Any())
+            _db.NtrDailyMealItemLogs.AddRange(seedResult.ItemLogs);
+
+        foreach (var (mealCode, totals) in seedResult.MealSummaries)
+        {
+            _db.NtrDailyMealLogs.Add(new NtrDailyMealLog
+            {
+                DailyLogId = dailyLogId,
+                MealType = mealCode,
+                Calories = totals.cal,
+                ProteinG = totals.prot,
+                CarbsG = totals.carb,
+                FatsG = totals.fats
+            });
+        }
+        await _db.SaveChangesAsync();
+    }
+
+    private string GetVariationCodeForDay(int dayNo)
+    {
+        int weekNo = (dayNo - 1) / 7 + 1;
+        return NutritionCalculator.GetVariationCode(weekNo);
     }
 }

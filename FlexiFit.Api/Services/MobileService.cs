@@ -498,6 +498,8 @@ public class MobileService
 
                 for (int d = 1; d <= 28; d++)
                 {
+                    int currentWeekNo = ((d - 1) / 7) + 1;
+
                     calendarEntries.Add(new NtrMealPlanCalendar
                     {
                         CycleId = cycleTarget.CycleId,
@@ -505,7 +507,9 @@ public class MobileService
                         WeekNo = ((d - 1) / 7) + 1,
                         DayNo = d,
                         TemplateId = safeTemplateId,
-                        VariationCode = d == 1 ? "STD" : "A",
+
+                        // Dynamically compute variation (A, B, C, D)
+                        VariationCode = NutritionCalculator.GetVariationCode(currentWeekNo),
                         IsWorkoutDay = workoutDayNos.Contains(((d - 1) % 7) + 1),
                         Status = "PENDING",
                         CreatedAt = DateTime.UtcNow,
@@ -614,7 +618,7 @@ public class MobileService
                     var programIds = instanceWrappers.Select(w => w.Template.ProgramId).Distinct().ToList();
 
                     var allDayStructures = await _context.WrkProgramTemplateDays
-                        .Where(d => programIds.Contains(d.ProgramId))
+                        .Where(d => programIds.Contains(d.ProgramId) && d.WeekNo == 1)
                         .ToListAsync();
 
                     // Group by ProgramId and DayNo para madaling hanapin ang DayType ng kahit anong araw
@@ -662,8 +666,11 @@ public class MobileService
                         // 2. Create UsrUserSessionInstance for ALL days in the cycle (1 to 28)
                         for (int d = 1; d <= totalDaysInCycle; d++)
                         {
+                            // Day 8 -> 1, day 9 -> 2, ... day 14 -> 7
+                            int templateDayNo = ((d - 1) % 7) + 1;
+                            
                             // Kunin ang tamang DayType para sa specific day (e.g., PUSH, PULL, REST)
-                            var dayStruct = dayStructureDict.GetValueOrDefault((wrapper.Template.ProgramId, d));
+                            var dayStruct = dayStructureDict.GetValueOrDefault((wrapper.Template.ProgramId, templateDayNo));
                             var dayType = dayStruct?.DayType ?? defaultDayType;
 
                             sessionInstancesToCreate.Add(new UsrUserSessionInstance
