@@ -4,7 +4,7 @@
 
 An inclusive, high-performance, **REST Web API** engineered to power the entire FlexiFit personalized health ecosystem following enterprise architectural patterns. The backend subsystem leverages a custom, deterministic, rule-based **Mathematical Logic Algorithm** to dynamically compute caloric boundaries, target macronutrient yields, and generate progressive athletic programming—featuring specialized, low-impact exercise tracking matrices designed specifically for user injury mitigation and active rehabilitation.
 
-> **Architectural Design:** While developed as a personal capstone initiative, this project was structured from Day One around service-layer isolation, repository abstractions, automated CI/CD, global exception handling, and modular database boundaries for maintainability and future scalability..
+> **Architectural Design:** While developed as a personal capstone initiative, this project was structured from Day One around service-layer isolation, repository abstractions, automated CI/CD, global exception handling, and modular database boundaries for maintainability and future scalability.
 
 ---
 
@@ -58,7 +58,7 @@ FlexiFit.Api.sln       # Solution
 1. **Hybrid Identity & Token Verification:** Secures authentication by validating client-side tokens via the Firebase Admin SDK and cross-referencing user records against the primary relational database to prevent unauthorized access.
 2. **Role-Based Access Control (RBAC):** Protects REST API endpoints using granular JWT authorization policies, enforcing strict permission boundaries between `USER` and `ADMIN` roles.
 3. **In-Memory Caching:** Reduces database load and latency on high-frequency configuration queries by implementing localized caching (`IMemoryCache`), bypassing redundant database round-trips.
-4. **IAutomated CI/CD Deployment Pipeline:** Streamlines continuous delivery using GitHub Actions to automatically build, deploy, and restart the .NET API on AlwaysData cloud hosting with live version verification.
+4. **Automated CI/CD Deployment Pipeline:** Streamlines continuous delivery using GitHub Actions to automatically build, deploy, and restart the .NET API on AlwaysData cloud hosting with live version verification.
 
 ---
 
@@ -112,7 +112,7 @@ Initialize compilation workflows by firing these commands inside your terminal w
 
 | Component | URL | Status |
 | :--- | :--- | :--- |
-| **API (Public Swagger U)** | `https://flexifitapi.alwaysdata.net/swagger/index.html` |  Live |
+| **API (Public Swagger UI)** | `https://flexifitapi.alwaysdata.net/swagger/index.html` |  Live |
 | **Admin Panel** | `https://flexifitadminpanel.onrender.com` |  Live |
 | **Database** | Supabase PostgreSQL (IPv4 Connection Pooler) |  38 tables |
 | **Storage** | Appwrite Cloud (`sgp.cloud.appwrite.io`) |  3 buckets |
