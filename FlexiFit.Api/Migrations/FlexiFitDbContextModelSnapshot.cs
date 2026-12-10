@@ -1054,7 +1054,7 @@ namespace FlexiFit.Api.Migrations
                         .HasMaxLength(20)
                         .IsUnicode(false)
                         .HasColumnType("character varying(20)")
-                        .HasDefaultValue("Active")
+                        .HasDefaultValue("ACTIVE")
                         .HasColumnName("status");
 
                     b.Property<DateTime>("UpdatedAt")

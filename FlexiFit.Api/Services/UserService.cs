@@ -2,6 +2,7 @@
 using FlexiFit.Api.DTOs;
 using FlexiFit.Api.Entities;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace FlexiFit.Api.Services;
 
@@ -47,12 +48,18 @@ public class UserService : IUserService
                     (@firebase_uid, @email, @name, @username, true, @role, 'ACTIVE', @auth_provider, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)";
 
         using var connection = new NpgsqlConnection(_connectionString);
-        var rows = await connection.ExecuteAsync(sql, dto);
-        
-        if (rows == 0)
+        try
         {
-            // Throw exception kung hindi naka-insert (hal. unique constraint violation)
-            throw new InvalidOperationException("Failed to create user. Email or username might already exist.");
+            var rows = await connection.ExecuteAsync(sql, dto);
+            
+            if (rows == 0)
+            {
+                throw new InvalidOperationException("Failed to create user. Email or username might already exist.");
+            }
+        }
+        catch (PostgresException ex) when (ex.SqlState == "23505")
+        {
+            throw new InvalidOperationException("Email or username already exists.");
         }
 
     }

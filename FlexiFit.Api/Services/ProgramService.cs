@@ -10,7 +10,7 @@ public class ProgramService
 
     // CONSTRUCTOR
     public ProgramService(
-        FlexiFitDbContext context, 
+        FlexiFitDbContext context,
         WorkoutPoolSelector poolSelector)
     {
         _context = context;
@@ -55,7 +55,7 @@ public class ProgramService
     // ==========================================
     // PROGRESSION LOGIC 
     // ==========================================
-    
+
     /// <summary>
     /// Checks progression for a specific program (multi-program safe).
     /// </summary>
@@ -68,8 +68,8 @@ public class ProgramService
             program = await _context.UsrUserProgramInstances
                 .Include(p => p.Program)
                 .FirstOrDefaultAsync(p => p.UserId == userId && p.InstanceId == instanceId.Value);
-            
-            if (program == null) 
+
+            if (program == null)
                 throw new KeyNotFoundException($"Program instance {instanceId.Value} not found.");
         }
         else
@@ -78,8 +78,8 @@ public class ProgramService
             program = await _context.UsrUserProgramInstances
                 .Include(p => p.Program)
                 .FirstOrDefaultAsync(p => p.UserId == userId && p.Status == "ACTIVE");
-            
-            if (program == null) 
+
+            if (program == null)
                 throw new KeyNotFoundException("No active program found.");
         }
 
@@ -93,7 +93,7 @@ public class ProgramService
     public async Task<object> FastForwardToEndAsync(int userId, int? instanceId = null)
     {
         UsrUserProgramInstance? program;
-        
+
         if (instanceId.HasValue)
         {
             program = await _context.UsrUserProgramInstances
@@ -107,13 +107,13 @@ public class ProgramService
                 .FirstOrDefaultAsync(p => p.UserId == userId && p.Status == "ACTIVE");
         }
 
-        if (program == null) 
+        if (program == null)
             throw new KeyNotFoundException("No active program found.");
 
         // CHEAT ENGINE LOGIC: Add exactly 28 days to simulate completing the current month
         // Example: Day 1 becomes Day 29. Day 29 becomes Day 57 (Month 3).
         program.CurrentDayNo += ProgramConstants.DaysPerCycle;
-        
+
         await _context.SaveChangesAsync();
 
         // This will automatically route to HandleLevelUpAsync since CurrentDayNo > 28
@@ -144,9 +144,9 @@ public class ProgramService
         string currentLevel = (activeProgram.FitnessLevelAtStart ?? "BEGINNER").Trim().ToUpper();
 
         bool isRehab = ProgramRules.IsRehabTemplate(activeProgram.Program);
-        
-        string nextLevel; 
-        
+
+        string nextLevel;
+
         if (isRehab)
         {
             nextLevel = ProgramRules.RehabLevel;
@@ -159,94 +159,111 @@ public class ProgramService
                 "INTERMEDIATE" => "ADVANCED",
                 _ => "ADVANCED" // Pag Advanced na, stay lang sa Advanced (Repeat Routine)   
             };
-        };
+        }
+        ;
 
         // 2 STRICT Category Match (no fallback)
         var currentCategory = activeProgram.Program?.ProgramCategory;
 
         // 3. Hanapin ang tamang Template
         var nextTemplate = await _context.WrkProgramTemplates
-            .Where(t => t.IsActive 
+            .Where(t => t.IsActive
                 && t.FitnessLevel.ToUpper() == nextLevel
                 && (currentCategory == null || t.ProgramCategory == currentCategory))
-            .OrderByDescending(t => t.ProgramId) 
+            .OrderByDescending(t => t.ProgramId)
             .FirstOrDefaultAsync();
-            
-        if (nextTemplate == null) 
+
+        if (nextTemplate == null)
         {
             throw new KeyNotFoundException($"No template found for {nextLevel} level and category '{currentCategory}'. Please seed the database.");
-        }        
-
-        // 4. BURAHIN ANG LUMANG DATA (Safety First: Workouts -> Sessions -> Instances)
-
-        // A. Kunin muna ang Session IDs para mabura ang SessionWorkouts (Iwas FK Error)        
-        var sessionIdsToDelete = await _context.UsrUserWorkoutSessions
-            .Where(s => s.ProgramInstanceId == activeProgram.InstanceId)
-            .Select(s => s.SessionId)
-            .ToListAsync();
-
-        if (sessionIdsToDelete.Any())
-        {
-            await _context.UsrUserSessionWorkouts
-                .Where(sw => sessionIdsToDelete.Contains(sw.SessionId))
-                .ExecuteDeleteAsync();
         }
 
-        // B. Burahin ang Sessions at SessionInstances
-        await _context.UsrUserWorkoutSessions
-            .Where(s => s.ProgramInstanceId == activeProgram.InstanceId)
-            .ExecuteDeleteAsync();
-
-        await _context.UsrUserSessionInstances
-            .Where(i => i.InstanceId == activeProgram.InstanceId)
-            .ExecuteDeleteAsync();
-
-        await _context.WktWorkoutCalendars
-            .Where(w => w.InstanceId == activeProgram.InstanceId)
-            .ExecuteDeleteAsync();
-
-        // 5. Update Level sa Profile at Instance (I-assign ang bagong ProgramId)
-        string formattedLevel = isRehab
-            ?(activeProgram.Program?.FitnessLevel ?? "Rehab Level")
-            : nextLevel.Substring(0, 1).ToUpper() + nextLevel.Substring(1).ToLower();
-
-        activeProgram.ProgramId = nextTemplate.ProgramId;
-        activeProgram.FitnessLevelAtStart = formattedLevel;
-
-        // CONTINUOUS VS RESET LOGIC
-        bool isContinuous = (nextLevel == "ADVANCED" || isRehab);
-        
-        if (!isContinuous)
+        // 4. BURAHIN ANG LUMANG DATA + UPDATE - all inside transaction
+        string formattedLevel = string.Empty;
+        bool isContinuous = false;
+        await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-            // Beginner/Intermediate: Reset to Day 1 (Start of new month)
-            activeProgram.CurrentDayNo = 1;
-        }
-        else
-        {
-            // ADVANCED/REHAB PLATEAU LOGIC:
-            // Huwag i-reset. Panatilihin ang continuous day count para tumataas ang MonthNo.
-            // (e.g., Day 29 stays 29, or Day 57 stays 57. Math formula will compute Month 2 or Month 3).
-            // CurrentDayNo is already correctly set by FastForwardToEndAsync (+28 days).
-        }
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                // A. Kunin muna ang Session IDs para mabura ang SessionWorkouts (Iwas FK Error)        
+                var sessionIdsToDelete = await _context.UsrUserWorkoutSessions
+                    .Where(s => s.ProgramInstanceId == activeProgram.InstanceId)
+                    .Select(s => s.SessionId)
+                    .ToListAsync();
 
-        activeProgram.Status = "ACTIVE";
-        activeProgram.CompletedAt = null;
-        
-        await _context.SaveChangesAsync();
+                if (sessionIdsToDelete.Any())
+                {
+                    await _context.UsrUserSessionWorkouts
+                        .Where(sw => sessionIdsToDelete.Contains(sw.SessionId))
+                        .ExecuteDeleteAsync();
+                }
+
+                // B. Burahin ang Sessions at SessionInstances
+                await _context.UsrUserWorkoutSessions
+                    .Where(s => s.ProgramInstanceId == activeProgram.InstanceId)
+                    .ExecuteDeleteAsync();
+
+                await _context.UsrUserSessionInstances
+                    .Where(i => i.InstanceId == activeProgram.InstanceId)
+                    .ExecuteDeleteAsync();
+
+                await _context.WktWorkoutCalendars
+                    .Where(w => w.InstanceId == activeProgram.InstanceId)
+                    .ExecuteDeleteAsync();
+
+                // 5. Update Level sa Profile at Instance (I-assign ang bagong ProgramId)
+                formattedLevel = isRehab
+                    ? (activeProgram.Program?.FitnessLevel ?? "Rehab Level")
+                    : nextLevel.Substring(0, 1).ToUpper() + nextLevel.Substring(1).ToLower();
+
+                activeProgram.ProgramId = nextTemplate.ProgramId;
+                activeProgram.FitnessLevelAtStart = formattedLevel;
+
+                // CONTINUOUS VS RESET LOGIC
+                isContinuous = (nextLevel == "ADVANCED" || isRehab);
+
+                if (!isContinuous)
+                {
+                    // Beginner/Intermediate: Reset to Day 1 (Start of new month)
+                    activeProgram.CurrentDayNo = 1;
+                }
+                else
+                {
+                    // ADVANCED/REHAB PLATEAU LOGIC:
+                    // Huwag i-reset. Panatilihin ang continuous day count para tumataas ang MonthNo.
+                    // (e.g., Day 29 stays 29, or Day 57 stays 57. Math formula will compute Month 2 or Month 3).
+                    // CurrentDayNo is already correctly set by FastForwardToEndAsync (+28 days).
+                }
+
+                activeProgram.Status = "ACTIVE";
+                activeProgram.CompletedAt = null;
+
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
+        });
+
 
         // 6. Generate New Slots para sa bagong cycle/level
         // PASS THE CURRENT DAY NO AS START DAY FOR CONTINUOUS PROGRESSION
         await GenerateProgramSlotsForNewCycleAsync(
-            activeProgram.InstanceId, 
-            activeProgram.UserId, 
-            activeProgram.ProgramId, 
+            activeProgram.InstanceId,
+            activeProgram.UserId,
+            activeProgram.ProgramId,
             formattedLevel,
             activeProgram.CurrentDayNo);
 
-        return new { 
-            message = isRehab 
+        return new
+        {
+            message = isRehab
                 ? "Rehab cycle completed! 💪 Repeating your rehab routine."
-                : isContinuous 
+                : isContinuous
                     ? $"Advanced/Rehab mode: Continuing your lifelong fitness journey at Day {activeProgram.CurrentDayNo}! 🚀"
                     : $"Level Up to {formattedLevel} Success! 🚀 New cycle generated.",
             newLevel = formattedLevel,
@@ -315,7 +332,7 @@ public class ProgramService
         foreach (var session in sessionsToAdd)
         {
             // 1. Map session to template day type (day 1- 7 pattern)
-            int templateDayNo = ((session.WorkoutDay -1) % ProgramConstants.DaysPerWeek) + 1;  
+            int templateDayNo = ((session.WorkoutDay - 1) % ProgramConstants.DaysPerWeek) + 1;
             var dayDef = templateDays.First(td => td.DayNo == templateDayNo);
 
             // 2. DYNAMIC WEEK CALCULATION: 

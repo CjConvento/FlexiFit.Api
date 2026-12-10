@@ -838,7 +838,7 @@ public partial class FlexiFitDbContext : DbContext
             entity.Property(e => e.Status)
                 .HasMaxLength(20)
                 .IsUnicode(false)
-                .HasDefaultValue("Active")
+                .HasDefaultValue("ACTIVE")
                 .HasColumnName("status");
             entity.Property(e => e.UpdatedAt)
                 .HasPrecision(0)
@@ -1038,8 +1038,8 @@ public partial class FlexiFitDbContext : DbContext
             entity.Property(e => e.IsCurrent).HasColumnName("is_current");
             entity.Property(e => e.UserId).HasColumnName("user_id");
 
-            entity.HasOne(d => d.User).WithOne(p => p.UsrUserProfileVersion)
-                .HasForeignKey<UsrUserProfileVersion>(d => d.UserId)
+            entity.HasOne(d => d.User).WithMany(p => p.UsrUserProfileVersions)
+                .HasForeignKey(d => d.UserId)
                 .HasConstraintName("FK_usr_user_profile_versions_user");
         });
 

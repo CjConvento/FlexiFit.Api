@@ -32,7 +32,7 @@ public class ProfileService
         var profile = await _db.UsrUserProfiles.FirstOrDefaultAsync(p => p.UserId == userId);
         if (profile == null)
         {
-            throw new Exception("Profile not found");
+            throw new KeyNotFoundException($"Profile not found for user {userId}");
         }
 
         // Nutrition profile for target weight (and other nutrition-related data)

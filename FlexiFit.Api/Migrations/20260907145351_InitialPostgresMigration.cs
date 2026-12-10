@@ -83,7 +83,7 @@ namespace FlexiFit.Api.Migrations
                     username = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: true),
                     is_verified = table.Column<bool>(type: "boolean", nullable: false),
                     role = table.Column<string>(type: "character varying(20)", unicode: false, maxLength: 20, nullable: false, defaultValue: "USER"),
-                    status = table.Column<string>(type: "character varying(20)", unicode: false, maxLength: 20, nullable: false, defaultValue: "Active"),
+                    status = table.Column<string>(type: "character varying(20)", unicode: false, maxLength: 20, nullable: false, defaultValue: "ACTIVE"),
                     created_at = table.Column<DateTime>(type: "timestamp(0) with time zone", precision: 0, nullable: false, defaultValueSql: "CURRENT_TIMESTAMP"),
                     updated_at = table.Column<DateTime>(type: "timestamp(0) with time zone", precision: 0, nullable: false, defaultValueSql: "CURRENT_TIMESTAMP"),
                     auth_provider = table.Column<string>(type: "character varying(20)", unicode: false, maxLength: 20, nullable: false),

@@ -50,7 +50,7 @@ public partial class UsrUser
 
     public virtual UsrUserProfile? UsrUserProfile { get; set; }
 
-    public virtual UsrUserProfileVersion? UsrUserProfileVersion { get; set; }
+    public virtual ICollection<UsrUserProfileVersion> UsrUserProfileVersions { get; set; } = new List<UsrUserProfileVersion>();
 
     public virtual ICollection<UsrUserProgramAchievement> UsrUserProgramAchievements { get; set; } = new List<UsrUserProgramAchievement>();
 

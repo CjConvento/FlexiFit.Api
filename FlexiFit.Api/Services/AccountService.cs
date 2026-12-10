@@ -43,7 +43,13 @@ public class AccountService
         using var tx = await _context.Database.BeginTransactionAsync();
         try
         {
-            // 1. Kunin lang ang IDs, hindi ang buong entity (Memory Efficient)
+            // 1. Kunin lang ang Program Instance IDs para sa user (Memory Efficient)
+            var instanceIds = await _context.UsrUserProgramInstances
+                .Where(p => p.UserId == userId)
+                .Select(p => p.InstanceId)
+                .ToListAsync();
+
+            // 2. Kunin lang ang Session IDs para sa user
             var sessionIds = await _context.UsrUserWorkoutSessions
                 .Where(s => s.UserId == userId)
                 .Select(s => s.SessionId)
@@ -51,24 +57,34 @@ public class AccountService
 
             if (sessionIds.Any())
             {
-                // 2. STRICT ORDER: Burahin ang CHILDREN muna
+                // 3. STRICT ORDER: Burahin ang CHILDREN muna
                 await _context.UsrUserSessionWorkouts
                     .Where(x => sessionIds.Contains(x.SessionId))
                     .ExecuteDeleteAsync();
 
-                await _context.UsrUserSessionInstances
-                    .Where(x => sessionIds.Contains(x.SessionId))
-                    .ExecuteDeleteAsync();
+                // 4. Burahin ang SessionInstances gamit ang InstanceId (hindi SessionId)
+                if (instanceIds.Any())
+                {
+                    await _context.UsrUserSessionInstances
+                        .Where(x => instanceIds.Contains(x.InstanceId))
+                        .ExecuteDeleteAsync();
+                }
 
-                // 3. Burahin ang PARENT (Sessions)
+                // 5. Burahin ang PARENT (Sessions)
                 await _context.UsrUserWorkoutSessions
                     .Where(x => x.UserId == userId)
                     .ExecuteDeleteAsync();
             }
 
-            // 4. Burahin ang ibang independent logs 
-            // (Hindi na kailangan ng strict order sa pagitan nila kasi walang FK dependency sa isa't isa, 
-            //  pero organized pa rin ang pagkakasunod)
+            // 6. Burahin ang Program Instances (walang dependent na natitira)
+            if (instanceIds.Any())
+            {
+                await _context.UsrUserProgramInstances
+                    .Where(p => p.UserId == userId)
+                    .ExecuteDeleteAsync();
+            }
+
+            // 7. Burahin ang ibang independent logs 
             await _context.UsrUserMetrics
                 .Where(x => x.UserId == userId)
                 .ExecuteDeleteAsync();
@@ -85,7 +101,15 @@ public class AccountService
                 .Where(x => x.UserId == userId)
                 .ExecuteDeleteAsync();
 
-            // 5. Commit ang lahat ng changes nang sabay-sabay
+            await _context.ActActivitySummaries
+                .Where(a => a.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.NtrDailyLogs
+                .Where(d => d.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            // 8. Commit ang lahat ng changes nang sabay-sabay
             await tx.CommitAsync();
         }
         catch
@@ -121,13 +145,123 @@ public class AccountService
                 .SetProperty(u => u.UpdatedAt, DateTime.UtcNow));
     }
 
-    // 4. Delete account (Cascade delete via EF Core)
+    // 4. Delete account (explicit cascade to avoid FK violations)
     public async Task DeleteAccountAsync(int userId)
     {
-        // Direct delete. Kung may cascade delete sa DB, lilinis na 'to ng lahat.
-        await _context.UsrUsers
-            .Where(u => u.UserId == userId)
-            .ExecuteDeleteAsync();
+        using var tx = await _context.Database.BeginTransactionAsync();
+        try
+        {
+            // Delete child records first (FK-safe order)
+            await _context.UsrUserSessionWorkouts
+                .Where(sw => _context.UsrUserWorkoutSessions
+                    .Where(s => s.UserId == userId)
+                    .Select(s => s.SessionId)
+                    .Contains(sw.SessionId))
+                .ExecuteDeleteAsync();
+
+            await _context.UsrUserWorkoutSessions
+                .Where(s => s.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.UsrUserSessionInstances
+                .Where(i => _context.UsrUserProgramInstances
+                    .Where(p => p.UserId == userId)
+                    .Select(p => p.InstanceId)
+                    .Contains(i.InstanceId))
+                .ExecuteDeleteAsync();
+
+            await _context.WktWorkoutCalendars
+                .Where(w => w.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.UsrUserProgramInstances
+                .Where(p => p.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.UsrUserProgramAchievements
+                .Where(a => a.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.UsrUserWorkoutProgresses
+                .Where(p => p.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.UsrUserMetrics
+                .Where(m => m.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.DailyProgressLogs
+                .Where(d => d.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.NtrWaterLogs
+                .Where(w => w.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.UsrUserGeneralAchievements
+                .Where(a => a.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.UsrDeviceTokens
+                .Where(d => d.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.UsrNotificationHistories
+                .Where(n => n.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.NtrUserCycleTargets
+                .Where(c => c.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.NtrUserNutritionProfiles
+                .Where(n => n.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.UsrUserProfileVersions
+                .Where(v => v.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.UsrUserProfiles
+                .Where(p => p.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.ActActivitySummaries
+                .Where(a => a.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.NtrDailyLogs
+                .Where(d => d.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.UsrUserNotificationSettings
+                .Where(n => n.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.NtrUserAllergies
+                .Where(a => a.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _context.UsrUserOnboardingDetails
+                .Where(o => o.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            // Finally delete the user
+            await _context.UsrUsers
+                .Where(u => u.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await tx.CommitAsync();
+        }
+        catch
+        {
+            await tx.RollbackAsync();
+            throw;
+        }
+        finally
+        {
+            await tx.DisposeAsync();
+        }
     }
 
     // 5. Export Data

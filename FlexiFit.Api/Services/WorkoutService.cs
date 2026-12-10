@@ -201,7 +201,7 @@ public class WorkoutService
     /// </summary>
     public async Task<DailyWorkoutPlanDto> GetWorkoutByDateAsync(int userId, int day, int month, int programNumber, string baseUrl)
     {
-        if (day < 1 || day > 28)
+        if (day < 1)
             throw new ArgumentException("Invalid day number.");
 
         var activePrograms = await _programService.GetActiveProgramsAsync(userId);
@@ -219,7 +219,7 @@ public class WorkoutService
         int monthNo = ((day - 1) / ProgramConstants.DaysPerCycle) + 1;
 
         var dayDef = await _context.WrkProgramTemplateDays
-            .FirstOrDefaultAsync(d => d.ProgramId == activeProgram.ProgramId && d.DayNo == templateDayNo);
+            .FirstOrDefaultAsync(d => d.ProgramId == activeProgram.ProgramId && d.DayNo == templateDayNo && d.WeekNo == weekNo);
 
         if (dayDef == null)
             throw new KeyNotFoundException($"Workout configuration not found for day {day}.");
