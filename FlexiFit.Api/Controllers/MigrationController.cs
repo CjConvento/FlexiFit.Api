@@ -59,8 +59,8 @@ namespace FlexiFit.Api.Controllers
             [FromQuery] bool dryRun = false,
             [FromQuery] int? cap = null)
         {
-            _logger.LogInformation("Starting Workouts migration (dryRun: {DryRun}, cap: {Cap})", dryRun, cap);
-            var result = await _migrationService.MigrateWorkoutsAsync(dryRun, cap);
+            _logger.LogInformation("Starting Foods migration (dryRun: {DryRun}, cap: {Cap})", dryRun, cap);
+            var result = await _migrationService.MigrateFoodsAsync(dryRun, cap);
             return Ok(result);
         }
     }
