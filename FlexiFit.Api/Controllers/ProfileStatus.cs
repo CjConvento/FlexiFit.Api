@@ -2,7 +2,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using FlexiFit.Api.Extensions;
 using System.Security.Claims;
+using FlexiFit.Api.Dtos;
 using FlexiFit.Api.Services;
 using Npgsql;
 
@@ -24,25 +26,23 @@ namespace FlexiFit.Api.Controllers
         [HttpGet("status")]
         public async Task<IActionResult> Status(CancellationToken ct)
         {
-            // 1. Extract Claim
-            var firebaseUid =
-                User.FindFirst("user_id")?.Value ??
-                User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-
-            if (string.IsNullOrWhiteSpace(firebaseUid))
-                return Unauthorized(new { message = "Missing or invalid token claims." });
+            // 1. Extract Claim gamit ang bagong Extension Method
+            var userId = User.GetUserId();
+            
+            if (userId == null)
+            return Unauthorized(new OperationResultDto { Success = false, Message = "Missing or invalid token claims." });
 
             // 2. Delegate to Service
-            var status = await _profileService.GetProfileStatusAsync(firebaseUid, ct);
+            var status = await _profileService.GetProfileStatusAsync(userId.Value.ToString(), ct);
 
             // 3. Handle Result
             if (!status.UserExists)
-                return NotFound(new { message = "User not found." });
+                return NotFound(new OperationResultDto { Success = false, Message = "User not found." });
 
-            return Ok(new
+            return Ok(new ProfileStatusResponse
             {
-                firebaseUid,
-                isProfileCompleted = status.IsProfileCompleted
+                FirebaseUid = userId.Value.ToString(),
+                IsProfileCompleted = status.IsProfileCompleted
             });
         }
     }

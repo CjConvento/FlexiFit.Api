@@ -17,7 +17,7 @@ public class ActivityLogService
     // ==========================================
     // ACTIVITY LOGGING LOGIC
     // ==========================================
-    public async Task<object> GetAllLogsAsync(string? search, DateTime? fromDate, DateTime? toDate, int page, int pageSize)
+    public async Task<PagedResultDto<ActivityLogDto>> GetAllLogsAsync(string? search, DateTime? fromDate, DateTime? toDate, int page, int pageSize)
     {
         // Raw SQL is the best choice for this complex UNION query
         var sql = @"
@@ -95,17 +95,17 @@ public class ActivityLogService
             .SqlQueryRaw<ActivityLogDto>(sql, parameters.ToArray())
             .ToListAsync();
 
-        return new
+        return new PagedResultDto<ActivityLogDto>
         {
-            data = logs,
-            total = total,
-            page = page,
-            pageSize = pageSize,
-            totalPages = (int)Math.Ceiling(total / (double)pageSize)
+            Data = logs,
+            Total = total,
+            Page = page,
+            PageSize = pageSize,
+            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
         };
     }
 
-    public async Task<object> GetLogByUserIdAsync(int id)
+    public async Task<UserActivityLogDto> GetLogByUserIdAsync(int id)
     {
         var user = await _context.UsrUsers
             .AsNoTracking()
@@ -115,7 +115,7 @@ public class ActivityLogService
         if (user == null)
             throw new KeyNotFoundException($"User with ID {id} not found.");
 
-        return new
+        return new UserActivityLogDto
         {
             UserId = user.UserId,
             Username = user.Username,
@@ -136,7 +136,7 @@ public class ActivityLogService
             throw new KeyNotFoundException($"User with ID {id} not found.");
 
         // Direct SQL DELETE
-        
+
         // 1. Get session IDs first (lightweight)
         var sessionIds = await _context.UsrUserWorkoutSessions
             .Where(s => s.UserId == id && s.Status == "COMPLETED")

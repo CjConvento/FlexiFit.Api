@@ -9,4 +9,14 @@ namespace FlexiFit.Api.Dtos
         public DateTime activity_date { get; set; }
         public string details { get; set; } = "";
     }
+
+    public class UserActivityLogDto
+    {
+        public int UserId { get; set; }
+        public string Username { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+        public string ActivityType { get; set; } = string.Empty;
+        public DateTime ActivityDate { get; set; }
+        public string Details { get; set; } = string.Empty;
+    }
 }

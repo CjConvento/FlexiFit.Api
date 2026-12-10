@@ -57,8 +57,8 @@ public class ProfileService
         decimal resolvedWeight = latestMetric?.CurrentWeightKg ?? nutProfile?.WeightKg ?? 0m;
         decimal resolvedHeight = latestMetric?.CurrentHeightCm ?? nutProfile?.HeightCm ?? 0m;
 
-        double currentWeight = (double)resolvedWeight;
-        double height = (double)resolvedHeight;
+        decimal currentWeight = resolvedWeight;
+        decimal height = resolvedHeight;
 
         // 2. Age computation
         int age = 0;
@@ -103,7 +103,7 @@ public class ProfileService
 
         // 6. Nutritional Goal & Target
         string nutritionGoal = onboarding?.BodyGoal ?? cycle?.GoalType ?? "MAINTAIN_WEIGHT";
-        double targetWeightKg = (double)(nutProfile?.TargetWeightKg ?? 0);
+        decimal targetWeightKg = (decimal)(nutProfile?.TargetWeightKg ?? 0);
 
         // 7. Avatar URL Handling
         string? finalAvatarUrl = null;
@@ -137,9 +137,9 @@ public class ProfileService
             SelectedPrograms = selectedPrograms,
             FitnessGoals = fitnessGoals,
             DailyCalorieTarget = (int)(cycle?.DailyTargetNetCalories ?? 0m),
-            ProteinG = (double)(cycle?.ProteinTargetG ?? 0m),
-            CarbsG = (double)(cycle?.CarbsTargetG ?? 0m),
-            FatsG = (double)(cycle?.FatsTargetG ?? 0m),
+            ProteinG = cycle?.ProteinTargetG ?? 0m,
+            CarbsG = cycle?.CarbsTargetG ?? 0m,
+            FatsG = cycle?.FatsTargetG ?? 0m,
         };
     }
 
@@ -243,8 +243,8 @@ public class ProfileService
         if (cycle != null && nutProfile != null)
         {
             var targets = _nutritionCalculator.Calculate(
-                weightKg: (double)request.WeightKg,
-                heightCm: (double)request.HeightCm,
+                weightKg: request.WeightKg,
+                heightCm: request.HeightCm,
                 age: request.Age,
                 gender: request.Gender,
                 activityLevel: nutProfile.ActivityLevel ?? "SEDENTARY",
@@ -306,12 +306,12 @@ public class ProfileService
             throw new InvalidOperationException("Active cycle or profile not found.");
 
         // 2. Update Nutrition Profile & Create New Metric (History Tracking)
-        nutProfile.WeightKg = (decimal)request.NewWeight;
+        nutProfile.WeightKg = request.NewWeight;
 
         var newMetric = new UsrUserMetric
         {
             UserId = userId,
-            CurrentWeightKg = (decimal)request.NewWeight,
+            CurrentWeightKg = request.NewWeight,
             CurrentHeightCm = nutProfile.HeightCm,
             FitnessGoal = nutProfile.NutritionGoal ?? "MAINTAIN",
             NutritionGoal = nutProfile.DietaryType ?? "BALANCED",
@@ -321,14 +321,14 @@ public class ProfileService
 
         // 3. Reculculate Macros (The Core Logic)
         var targets = _nutritionCalculator.Calculate(
-            weightKg: (double)request.NewWeight,
-            heightCm: (double)nutProfile.HeightCm,
-            age: (int)nutProfile.Age,
+            weightKg: request.NewWeight,
+            heightCm: nutProfile.HeightCm ?? 0m,
+            age: nutProfile.Age != null ? (int)nutProfile.Age : 0,
             gender: profile.Gender ?? "MALE",
             activityLevel: nutProfile.ActivityLevel ?? "SEDENTARY",
             goal: (nutProfile.NutritionGoal ?? "MAINTAIN").ToUpper(),
             dietaryType: nutProfile.DietaryType ?? "BALANCED",
-            workoutCaloriesBurned: 0
+            workoutCaloriesBurned: 0m
         );
 
         // Update Cycle Targets

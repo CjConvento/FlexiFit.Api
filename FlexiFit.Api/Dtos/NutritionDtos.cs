@@ -4,24 +4,24 @@ namespace FlexiFit.Api.Dtos
     public class NutritionScreenDto
     {
         // Progress Stats
-        public double TargetCalories { get; set; }
-        public double ConsumedCalories { get; set; }
-        public double BurnedCalories { get; set; }
-        public double NetCalories { get; set; }
-        public double RemainingCalories { get; set; }
+        public decimal TargetCalories { get; set; }
+        public decimal ConsumedCalories { get; set; }
+        public decimal BurnedCalories { get; set; }
+        public decimal NetCalories { get; set; }
+        public decimal RemainingCalories { get; set; }
 
         // Breakdown fields (Base + Bonus = Total)
-        public double BaseTarget { get; set; } // original target from onboarding
-        public double BonusCalories { get; set; } // calories burned from workout (added to base target)
-        public double TotalTarget { get; set; } // Base + Bonus = Total target for the day
+        public decimal BaseTarget { get; set; } // original target from onboarding
+        public decimal BonusCalories { get; set; } // calories burned from workout (added to base target)
+        public decimal TotalTarget { get; set; } // Base + Bonus = Total target for the day
         
         // Macro Totals
-        public double TargetProtein { get; set; }
-        public double ConsumedProtein { get; set; }
-        public double TargetCarbs { get; set; }
-        public double ConsumedCarbs { get; set; }
-        public double TargetFats { get; set; }
-        public double ConsumedFats { get; set; }
+        public decimal TargetProtein { get; set; }
+        public decimal ConsumedProtein { get; set; }
+        public decimal TargetCarbs { get; set; }
+        public decimal ConsumedCarbs { get; set; }
+        public decimal TargetFats { get; set; }
+        public decimal ConsumedFats { get; set; }
 
         // Water Info
         public int WaterConsumedMl { get; set; }
@@ -56,12 +56,12 @@ namespace FlexiFit.Api.Dtos
         public string Description { get; set; } = "";
         public string ImageUrl { get; set; } = "";
         public string DietaryType { get; set; } = "";
-        public double Qty { get; set; }
+        public decimal Qty { get; set; }
         public string Unit { get; set; } = "";
-        public double Calories { get; set; }
-        public double Protein { get; set; }
-        public double Carbs { get; set; }
-        public double Fats { get; set; }
+        public decimal Calories { get; set; }
+        public decimal Protein { get; set; }
+        public decimal Carbs { get; set; }
+        public decimal Fats { get; set; }
     }
 
     // 2. Request DTO para sa pag-complete ng nutrition day
@@ -74,18 +74,29 @@ namespace FlexiFit.Api.Dtos
     public class LogMealEntry
     {
         public string MealType { get; set; } = "B";
-        public double TotalCalories { get; set; }
-        public double TotalProtein { get; set; }
-        public double TotalCarbs { get; set; }
-        public double TotalFats { get; set; }
+        public decimal TotalCalories { get; set; }
+        public decimal TotalProtein { get; set; }
+        public decimal TotalCarbs { get; set; }
+        public decimal TotalFats { get; set; }
     }
 
     // 3. Response DTO para sa completion
     public class NutritionCompleteResultDto
     {
         public string Message { get; set; } = "";
+        public bool AlreadyCompleted { get; set; }
         public int CurrentDay { get; set; }
         public bool IsCompleted { get; set; }
+        public NutritionDaySummaryDto? Summary { get; set; }
+    }
+
+    public class NutritionDaySummaryDto
+    {
+        public decimal TargetCalories { get; set; }
+        public decimal ConsumedCalories { get; set; }
+        public decimal BurnedCalories { get; set; }
+        public decimal NetCalories { get; set; }
+        public bool GoalMet { get; set; }
     }
 
     // 4. DTO para sa history detail
@@ -115,10 +126,10 @@ namespace FlexiFit.Api.Dtos
         public int FoodId { get; set; }
         public string FoodName { get; set; } = "";
         public string? Description { get; set; }
-        public double Calories { get; set; }
-        public double ProteinG { get; set; }
-        public double CarbsG { get; set; }
-        public double FatsG { get; set; }
+        public decimal Calories { get; set; }
+        public decimal ProteinG { get; set; }
+        public decimal CarbsG { get; set; }
+        public decimal FatsG { get; set; }
         public string ServingUnit { get; set; } = "";
         public string? ImgFilename { get; set; }
     }

@@ -323,7 +323,7 @@ public class ProgramService
             .GroupBy(dw => (dw.WeekNo, dw.DayType))
             .ToDictionary(g => g.Key, g => g.ToList());
 
-        double targetBurn = await _poolSelector.GetTargetBurnAsync(userId);
+        decimal targetBurn = await _poolSelector.GetTargetBurnAsync(userId);
         var allowedLevels = new[] { fitnessLevel };
 
         // Fetch exercises and map to SessionWorkouts

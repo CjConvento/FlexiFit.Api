@@ -1,4 +1,4 @@
-﻿namespace FlexiFit.Api.DTOs
+﻿namespace FlexiFit.Api.Dtos
 {
     public class UserCreateDto
     {

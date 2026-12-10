@@ -22,7 +22,7 @@ public class NutritionTargetService
     /// <summary>
     /// Nagre-return ng breakdown (Base, Bonus, Total) at nag-a-adjust ng DB kung kailangan.
     /// </summary>
-    public async Task<(double BaseTarget, double BonusCalories, double TotalTarget)>
+    public async Task<(decimal BaseTarget, decimal BonusCalories, decimal TotalTarget)>
     CalculateAndAdjustTargetAsync(int userId, DateOnly date, NtrDailyLog dailyLog, int cycleId)
     {
         // 1. Get Base Target (From Cycle Targets)
@@ -31,21 +31,21 @@ public class NutritionTargetService
             .OrderByDescending(t => t.CreatedAt)
             .FirstOrDefaultAsync();
 
-        double baseTarget = target?.DailyTargetNetCalories ?? 2000; // fallback kung walang target sa DB
+        decimal baseTarget = target?.DailyTargetNetCalories ?? 2000m; // fallback kung walang target sa DB
 
         // 2. Get Burned Calories (From ActivitySummaries)
-        double burnedCalories = await _db.ActActivitySummaries
+        decimal burnedCalories = await _db.ActActivitySummaries
             .Where(a => a.UserId == userId && a.LogDate == date)
-            .SumAsync(a => (double?)a.CaloriesBurned) ?? 0; // fallback kung walang activity summary sa DB
+            .SumAsync(a => (decimal?)a.CaloriesBurned) ?? 0m; // fallback kung walang activity summary sa DB
 
         // 3. Compute Total Target (Base + Bonus)
-        double totalTarget = baseTarget + burnedCalories;
+        decimal totalTarget = baseTarget + burnedCalories;
 
         // 4. Idempotency Check: I-update lang ang DB kung hindi pa "Done" ang day
         if (dailyLog.MarkedDoneAt == null)
         {
             // Update lang kung nagbago ang value (iwas sa unnecessary writes)
-            if (Math.Abs((double)dailyLog.TargetNetCalories - totalTarget) > 0.01)
+            if (Math.Abs(dailyLog.TargetNetCalories - totalTarget) > 0.01m)
             {
                 dailyLog.TargetNetCalories = (int)totalTarget;
                 await _db.SaveChangesAsync();

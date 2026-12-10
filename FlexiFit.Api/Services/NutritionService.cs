@@ -66,7 +66,7 @@ public class NutritionService
 
         var burnedCalories = await _db.ActActivitySummaries
             .Where(a => a.UserId == userId && a.LogDate == targetDate)
-            .SumAsync(a => (double?)a.CaloriesBurned) ?? 0;
+            .SumAsync(a => (decimal?)a.CaloriesBurned) ?? 0m;
 
         var userProfile = await _db.NtrUserNutritionProfiles
             .FirstOrDefaultAsync(p => p.UserId == userId);
@@ -78,15 +78,15 @@ public class NutritionService
         var (baseTarget, bonusCalories, totalTarget) = await _nutritionTargetService.CalculateAndAdjustTargetAsync(
         userId, targetDate, dailyLog, latestCycle.CycleId);
 
-        double targetProt = (double)(target?.ProteinTargetG ?? 150);
+        decimal targetProt = target?.ProteinTargetG ?? 150m;
 
-        double consumedProt = dailyLog?.NtrDailyMealLogs?.Sum(l => (double)l.ProteinG) ?? 0;
+        decimal consumedProt = dailyLog?.NtrDailyMealLogs?.Sum(l => l.ProteinG) ?? 0m;
 
-        double targetCarbsVal = (double)(target?.CarbsTargetG ?? 200);
-        double consumedCarbsVal = dailyLog?.NtrDailyMealLogs?.Sum(l => (double)l.CarbsG) ?? 0;
+        decimal targetCarbsVal = target?.CarbsTargetG ?? 200m;
+        decimal consumedCarbsVal = dailyLog?.NtrDailyMealLogs?.Sum(l => l.CarbsG) ?? 0m;
 
-        double targetFatsVal = (double)(target?.FatsTargetG ?? 60);
-        double consumedFatsVal = dailyLog?.NtrDailyMealLogs?.Sum(l => (double)l.FatsG) ?? 0;
+        decimal targetFatsVal = target?.FatsTargetG ?? 60m;
+        decimal consumedFatsVal = dailyLog?.NtrDailyMealLogs?.Sum(l => l.FatsG) ?? 0m;
 
         int dayNo = calendarDay.DayNo;
         int weekNo = (dayNo - 1) / 7 + 1;
@@ -173,7 +173,7 @@ public class NutritionService
 
         var burnedCalories = await _db.ActActivitySummaries
             .Where(a => a.UserId == userId && a.LogDate == targetDate)
-            .SumAsync(a => (double?)a.CaloriesBurned) ?? 0;
+            .SumAsync(a => (decimal?)a.CaloriesBurned) ?? 0m;
 
         var userProfile = await _db.NtrUserNutritionProfiles.FirstOrDefaultAsync(p => p.UserId == userId);
         string templateName = NutritionCalculator.GetTemplateNameFromDietaryType(userProfile?.DietaryType);
@@ -191,18 +191,18 @@ public class NutritionService
         var (baseTarget, bonusCalories, totalTarget) = await _nutritionTargetService.CalculateAndAdjustTargetAsync(
         userId, targetDate, dailyLog, latestCycle.CycleId);
 
-        double consumedCal = dailyLog.CaloriesConsumed;
-        double netCalories = consumedCal - burnedCalories;
-        double remainingCalories = Math.Max(0, totalTarget - consumedCal);
+        decimal consumedCal = dailyLog.CaloriesConsumed;
+        decimal netCalories = consumedCal - burnedCalories;
+        decimal remainingCalories = Math.Max(0m, totalTarget - consumedCal);
 
-        double targetProt = (double)(target?.ProteinTargetG ?? 150);
-        double consumedProt = dailyLog.NtrDailyMealLogs?.Sum(l => (double)l.ProteinG) ?? 0;
+        decimal targetProt = target?.ProteinTargetG ?? 150m;
+        decimal consumedProt = dailyLog.NtrDailyMealLogs?.Sum(l => l.ProteinG) ?? 0m;
 
-        double targetCarbs = (double)(target?.CarbsTargetG ?? 200);
-        double consumedCarbs = dailyLog.NtrDailyMealLogs?.Sum(l => (double)l.CarbsG) ?? 0;
+        decimal targetCarbs = target?.CarbsTargetG ?? 200m;
+        decimal consumedCarbs = dailyLog.NtrDailyMealLogs?.Sum(l => l.CarbsG) ?? 0m;
 
-        double targetFats = (double)(target?.FatsTargetG ?? 60);
-        double consumedFats = dailyLog.NtrDailyMealLogs?.Sum(l => (double)l.FatsG) ?? 0;
+        decimal targetFats = target?.FatsTargetG ?? 60m;
+        decimal consumedFats = dailyLog.NtrDailyMealLogs?.Sum(l => l.FatsG) ?? 0m;
 
         int dayNo = calendarDay.DayNo;
         int weekNo = (dayNo - 1) / 7 + 1;
@@ -285,12 +285,12 @@ public class NutritionService
                 Description = i.Food.Description ?? "",
                 ImageUrl = NutritionMapper.BuildFoodImageUrl(baseUrl, i.Food.ImgFilename),
                 DietaryType = i.Food.DietaryType ?? "balanced",
-                Qty = (double)i.Qty,
+                Qty = i.Qty,
                 Unit = i.Food.ServingUnit,
-                Calories = (double)i.Calories,
-                Protein = (double)i.ProteinG,
-                Carbs = (double)i.CarbsG,
-                Fats = (double)i.FatsG
+                Calories = i.Calories,
+                Protein = i.ProteinG,
+                Carbs = i.CarbsG,
+                Fats = i.FatsG
             }).ToList();
 
             mealGroups.Add(new MealGroupDto
@@ -323,10 +323,10 @@ public class NutritionService
             FoodId = food.FoodId,
             FoodName = food.FoodName,
             Description = food.Description,
-            Calories = (double)food.Calories,
-            ProteinG = (double)food.ProteinG,
-            CarbsG = (double)food.CarbsG,
-            FatsG = (double)food.FatsG,
+            Calories = food.Calories,
+            ProteinG = food.ProteinG,
+            CarbsG = food.CarbsG,
+            FatsG = food.FatsG,
             ServingUnit = food.ServingUnit,
             ImgFilename = imgUrl
         };
@@ -651,10 +651,10 @@ public class NutritionService
 
         var burnedCalories = await _db.ActActivitySummaries
             .Where(a => a.UserId == userId && a.LogDate == targetDate)
-            .SumAsync(a => (double?)a.CaloriesBurned) ?? 0;
+            .SumAsync(a => (decimal?)a.CaloriesBurned) ?? 0m;
 
-        double net = dailyLog.CaloriesConsumed - burnedCalories;
-        double target = dailyLog.TargetNetCalories;
+        decimal net = dailyLog.CaloriesConsumed - burnedCalories;
+        decimal target = dailyLog.TargetNetCalories;
 
         dailyLog.GoalMet = NutritionCalculator.CheckGoalMet(net, target);
         dailyLog.MarkedDoneAt = DateTime.UtcNow;
@@ -713,8 +713,8 @@ public class NutritionService
         var userProfile = await _db.UsrUserProfiles.FirstOrDefaultAsync(p => p.UserId == userId);
         var latestMetric = await _db.UsrUserMetrics.Where(m => m.UserId == userId).OrderByDescending(m => m.RecordedAt).FirstOrDefaultAsync();
 
-        double weight = (double)(latestMetric?.CurrentWeightKg ?? nutProfile?.WeightKg ?? 70m);
-        double height = (double)(nutProfile?.HeightCm ?? 170m);
+        decimal weight = latestMetric?.CurrentWeightKg ?? nutProfile?.WeightKg ?? 70m;
+        decimal height = nutProfile?.HeightCm ?? 170m;
         int age = (int)(nutProfile?.Age ?? 25);
         string gender = userProfile?.Gender ?? "MALE";
         string activityLevel = nutProfile?.ActivityLevel ?? "SEDENTARY";

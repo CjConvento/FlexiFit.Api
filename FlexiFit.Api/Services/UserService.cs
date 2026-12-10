@@ -1,12 +1,12 @@
 ﻿using Dapper;
-using FlexiFit.Api.DTOs;
+using FlexiFit.Api.Dtos;
 using FlexiFit.Api.Entities;
 using Npgsql;
 using NpgsqlTypes;
 
 namespace FlexiFit.Api.Services;
 
-public class UserService : IUserService
+public class UserService
 {
     private readonly string _connectionString;
     private readonly ILogger<UserService> _logger;

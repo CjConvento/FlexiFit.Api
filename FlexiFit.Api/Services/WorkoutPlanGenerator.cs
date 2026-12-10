@@ -85,7 +85,7 @@ public class WorkoutPlanGenerator
         //    Level filter, de-dupe, 4-5 cap and calorie stop live in WorkoutPoolSelector.
         // Replaced old manual .Take(8) logic with WorkoutPoolSelector
         var pool = await _poolSelector.GetPoolAsync(programId, weekNo, dayType);
-        double? targetBurn = userId.HasValue
+        decimal? targetBurn = userId.HasValue
             ? await _poolSelector.GetTargetBurnAsync(userId.Value)
             : null;
 

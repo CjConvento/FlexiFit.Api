@@ -8,13 +8,13 @@
 
         public int Age { get; set; }
         public string Gender { get; set; }
-        public double HeightCm { get; set; }
-        public double WeightKg { get; set; }
+        public decimal HeightCm { get; set; }
+        public decimal WeightKg { get; set; }
 
         // DAGDAG: Target weight para sa Weight Quick Edit dialog
-        public double TargetWeightKg { get; set; }
+        public decimal TargetWeightKg { get; set; }
 
-        public double BMI { get; set; }
+        public decimal BMI { get; set; }
         public string BmiCategory { get; set; }
 
         // DAGDAG: Nutrition goal para sa Nutritional Data dialog
@@ -36,9 +36,9 @@
 
         // Nutritional macros
         public int DailyCalorieTarget { get; set; }
-        public double ProteinG { get; set; }
-        public double CarbsG { get; set; }
-        public double FatsG { get; set; }
+        public decimal ProteinG { get; set; }
+        public decimal CarbsG { get; set; }
+        public decimal FatsG { get; set; }
 
         // Achievements
         public int AchievementCount { get; set; }

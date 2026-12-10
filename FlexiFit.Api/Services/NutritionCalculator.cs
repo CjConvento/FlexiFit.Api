@@ -14,63 +14,63 @@ public record MacroTargets(int Calories, int ProteinG, int CarbsG, int FatsG);
 public class NutritionCalculator
 {
     // ── Dietary split (% of calories), by dietary type ────────────────
-    private static readonly Dictionary<string, (double Carbs, double Protein, double Fats)> DietarySplits
+    private static readonly Dictionary<string, (decimal Carbs, decimal Protein, decimal Fats)> DietarySplits
         = new(StringComparer.OrdinalIgnoreCase)
     {
-        { "BALANCED",     (0.45, 0.30, 0.25) },
-        { "KETO",         (0.05, 0.25, 0.70) },
-        { "HIGH_PROTEIN", (0.35, 0.40, 0.25) },
-        { "VEGAN",        (0.50, 0.20, 0.30) },
-        { "VEGETARIAN",   (0.50, 0.20, 0.30) },
-        { "LACTOSE_FREE", (0.45, 0.30, 0.25) },
+        { "BALANCED",     (0.45m, 0.30m, 0.25m) },
+        { "KETO",         (0.05m, 0.25m, 0.70m) },
+        { "HIGH_PROTEIN", (0.35m, 0.40m, 0.25m) },
+        { "VEGAN",        (0.50m, 0.20m, 0.30m) },
+        { "VEGETARIAN",   (0.50m, 0.20m, 0.30m) },
+        { "LACTOSE_FREE", (0.45m, 0.30m, 0.25m) },
     };
 
     // ── Protein floor (g per kg body weight), by goal ────────────────
-    private static readonly Dictionary<string, double> ProteinPerKgByGoal
+    private static readonly Dictionary<string, decimal> ProteinPerKgByGoal
         = new(StringComparer.OrdinalIgnoreCase)
     {
-        { "MAINTAIN", 1.5 },
-        { "LOSE",     1.6 },
-        { "GAIN",     1.8 },
+        { "MAINTAIN", 1.5m },
+        { "LOSE",     1.6m },
+        { "GAIN",     1.8m },
     };
 
     public MacroTargets Calculate(
-        double weightKg,
-        double heightCm,
+        decimal weightKg,
+        decimal heightCm,
         int age,
         string? gender,
         string? activityLevel,
         string? goal,
         string? dietaryType,
-        double workoutCaloriesBurned = 0)
+        decimal workoutCaloriesBurned = 0)
     {
         // Normalize all string inputs (multi-client safe)
-        bool isMale    = string.Equals(gender?.Trim(), "MALE", StringComparison.OrdinalIgnoreCase);
-        string actKey  = NormalizeActivity(activityLevel);
+        bool isMale = string.Equals(gender?.Trim(), "MALE", StringComparison.OrdinalIgnoreCase);
+        string actKey = NormalizeActivity(activityLevel);
         string goalKey = NormalizeGoal(goal);
         string dietKey = NormalizeDiet(dietaryType);
-        bool isKeto    = dietKey == "KETO";
+        bool isKeto = dietKey == "KETO";
 
         // 1. BMR (Mifflin-St Jeor)
-        double bmr = isMale
-            ? (10 * weightKg) + (6.25 * heightCm) - (5 * age) + 5
-            : (10 * weightKg) + (6.25 * heightCm) - (5 * age) - 161;
+        decimal bmr = isMale
+            ? (10 * weightKg) + (6.25m * heightCm) - (5 * age) + 5
+            : (10 * weightKg) + (6.25m * heightCm) - (5 * age) - 161;
 
         // 2. Activity multiplier (normalized)
-        double multiplier = actKey switch
+        decimal multiplier = actKey switch
         {
-            "SEDENTARY"                    => 1.2,
-            "LIGHTLY_ACTIVE"                => 1.375,
-            "ACTIVE" or "MODERATELYACTIVE" => 1.55,
-            "VERY_ACTIVE"                   => 1.725,
-            _                              => 1.2
+            "SEDENTARY" => 1.2m,
+            "LIGHTLY_ACTIVE" => 1.375m,
+            "ACTIVE" or "MODERATELYACTIVE" => 1.55m,
+            "VERY_ACTIVE" => 1.725m,
+            _ => 1.2m
         };
 
-        double tdee = bmr * multiplier;
+        decimal tdee = bmr * multiplier;
 
         // 3. Goal adjustment
-        double calorieTarget = tdee;
-        if (goalKey == "LOSE")      calorieTarget -= 500;
+        decimal calorieTarget = tdee;
+        if (goalKey == "LOSE") calorieTarget -= 500;
         else if (goalKey == "GAIN") calorieTarget += 300;
 
         // 4. Workout burn (Item 3 hook)
@@ -81,20 +81,20 @@ public class NutritionCalculator
         if (!DietarySplits.TryGetValue(dietKey, out var split))
             split = DietarySplits["BALANCED"];
 
-        double proteinG = (calorieTarget * split.Protein) / 4.0;
-        double carbsG   = (calorieTarget * split.Carbs)   / 4.0;
-        double fatsG    = (calorieTarget * split.Fats)    / 9.0;
+        decimal proteinG = (calorieTarget * split.Protein) / 4.0m;
+        decimal carbsG = (calorieTarget * split.Carbs) / 4.0m;
+        decimal fatsG = (calorieTarget * split.Fats) / 9.0m;
 
         // 6. Protein floor (g/kg) — skip KETO (intentional moderate protein)
         if (!isKeto)
         {
-            double floorG = weightKg * ProteinPerKgByGoal[goalKey];
+            decimal floorG = weightKg * ProteinPerKgByGoal[goalKey];
 
             if (proteinG < floorG)
             {
-                double deltaCal = (floorG - proteinG) * 4.0;
+                decimal deltaCal = (floorG - proteinG) * 4.0m;
                 proteinG = floorG;
-                carbsG   = Math.Max(50, carbsG - (deltaCal / 4.0));
+                carbsG = Math.Max(50, carbsG - (deltaCal / 4.0m));
             }
         }
 
@@ -104,8 +104,8 @@ public class NutritionCalculator
         return new MacroTargets(
             Calories: (int)Math.Round(calorieTarget),
             ProteinG: (int)Math.Round(proteinG),
-            CarbsG:   (int)Math.Round(carbsG),
-            FatsG:    (int)Math.Round(fatsG)
+            CarbsG: (int)Math.Round(carbsG),
+            FatsG: (int)Math.Round(fatsG)
         );
     }
 
@@ -150,13 +150,13 @@ public class NutritionCalculator
 
         return d switch
         {
-            "KETO" or "KETOGENIC"              => "KETO",
-            "HIGHPROTEIN" or "PROTEIN"         => "HIGH_PROTEIN",
-            "VEGAN"                            => "VEGAN",
-            "VEGETARIAN" or "VEGGIE"           => "VEGETARIAN",
-            "LACTOSEFREE" or "DAIRYFREE"       => "LACTOSE_FREE",
-            "BALANCED" or "NORMAL" or "STD"    => "BALANCED",
-            _                                  => "BALANCED"
+            "KETO" or "KETOGENIC" => "KETO",
+            "HIGHPROTEIN" or "PROTEIN" => "HIGH_PROTEIN",
+            "VEGAN" => "VEGAN",
+            "VEGETARIAN" or "VEGGIE" => "VEGETARIAN",
+            "LACTOSEFREE" or "DAIRYFREE" => "LACTOSE_FREE",
+            "BALANCED" or "NORMAL" or "STD" => "BALANCED",
+            _ => "BALANCED"
         };
     }
 
@@ -174,11 +174,11 @@ public class NutritionCalculator
 
         return a switch
         {
-            "SEDENTARY" or "NONE" or "LOW"               => "SEDENTARY",
-            "LIGHTLYACTIVE" or "LIGHT" or "LIGHTACTIVE"  => "LIGHTLY_ACTIVE",
+            "SEDENTARY" or "NONE" or "LOW" => "SEDENTARY",
+            "LIGHTLYACTIVE" or "LIGHT" or "LIGHTACTIVE" => "LIGHTLY_ACTIVE",
             "ACTIVE" or "MODERATELYACTIVE" or "MODERATE" => "ACTIVE",
-            "VERYACTIVE" or "HIGHLYACTIVE" or "INTENSE"  => "VERY_ACTIVE",
-            _                                             => "SEDENTARY"
+            "VERYACTIVE" or "HIGHLYACTIVE" or "INTENSE" => "VERY_ACTIVE",
+            _ => "SEDENTARY"
         };
     }
 
@@ -191,19 +191,19 @@ public class NutritionCalculator
     /// This is a PERFORMANCE INDICATOR only — hindi dapat gamitin bilang
     /// blocker sa day completion o progression advance.
     /// </summary>
-    public static bool CheckGoalMet(double netCalories, double targetCalories)
+    public static bool CheckGoalMet(decimal netCalories, decimal targetCalories)
     {
         if (targetCalories <= 0) return false;
-        return Math.Abs(netCalories - targetCalories) <= targetCalories * 0.10;
+        return Math.Abs(netCalories - targetCalories) <= targetCalories * 0.10m;
     }
 
     /// <summary>
     /// Calculates the daily intake target (food calories needed)
     /// based on net target + workout burn.
     /// </summary>
-    public static double CalculateIntakeTarget(double targetNetCalories, double workoutCaloriesBurned)
+    public static decimal CalculateIntakeTarget(decimal targetNetCalories, decimal workoutCaloriesBurned)
     {
-        double intake = targetNetCalories + Math.Max(0, workoutCaloriesBurned);
+        decimal intake = targetNetCalories + Math.Max(0, workoutCaloriesBurned);
         return Math.Max(intake, 500); // Safety floor
     }
 
@@ -214,19 +214,19 @@ public class NutritionCalculator
     /// <summary>
     /// Calculates BMI and returns both the value and the category.
     /// </summary>
-    public static (double Bmi, string Category) CalculateBmi(double weightKg, double heightCm)
+    public static (decimal Bmi, string Category) CalculateBmi(decimal weightKg, decimal heightCm)
     {
         if (heightCm <= 0 || weightKg <= 0)
             return (0, "Unknown");
 
-        double heightM = heightCm / 100.0;
-        double bmi = weightKg / (heightM * heightM);
+        decimal heightM = heightCm / 100.0m;
+        decimal bmi = weightKg / (heightM * heightM);
 
         string category = bmi switch
         {
-            < 18.5 => "Underweight",
-            < 25.0 => "Normal",
-            < 30.0 => "Overweight",
+            < 18.5m => "Underweight",
+            < 25.0m => "Normal",
+            < 30.0m => "Overweight",
             _ => "Obese"
         };
 
@@ -236,12 +236,12 @@ public class NutritionCalculator
     /// <summary>
     /// Helper method to get the BMI category.
     /// </summary>
-    public static string GetBmiCategory(double bmi)
+    public static string GetBmiCategory(decimal bmi)
     {
         if (bmi <= 0) return "Unknown";
-        if (bmi < 18.5) return "Underweight";
-        if (bmi < 25.0) return "Normal";
-        if (bmi < 30.0) return "Overweight";
+        if (bmi < 18.5m) return "Underweight";
+        if (bmi < 25.0m) return "Normal";
+        if (bmi < 30.0m) return "Overweight";
         return "Obese";
     }
 

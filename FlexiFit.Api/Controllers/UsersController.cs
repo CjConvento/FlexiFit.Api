@@ -1,7 +1,7 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Npgsql; 
 using Dapper;
-using FlexiFit.Api.DTOs;
+using FlexiFit.Api.Dtos;
 using FlexiFit.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 

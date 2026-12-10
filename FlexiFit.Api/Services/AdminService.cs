@@ -1,5 +1,6 @@
 using FlexiFit.Api.Entities;
 using Microsoft.EntityFrameworkCore;
+using FlexiFit.Api.Dtos;              
 using Npgsql;
 using Dapper;
 
@@ -20,20 +21,25 @@ public class AdminService
     // ==========================================
     // DASHBOARD STATS
     // ==========================================
-    public async Task<object> GetDashboardStatsAsync()
+    public async Task<AdminDashboardStatsDto> GetDashboardStatsAsync()
     {
         using var connection = new NpgsqlConnection(_connectionString);
         var totalUsers = await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM usr_users");
         var totalWorkouts = await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM wrk_workouts");
         var totalFoods = await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM ntr_food_items");
 
-        return new { TotalUsers = totalUsers, TotalWorkouts = totalWorkouts, TotalFoods = totalFoods };
+        return new AdminDashboardStatsDto 
+        { 
+            TotalUsers = totalUsers, 
+            TotalWorkouts = totalWorkouts, 
+            TotalFoods = totalFoods 
+        };
     }
 
     // ==========================================
     // FOODS CRUD
     // ==========================================
-    public async Task<object> GetFoodsAsync(int page, int pageSize, string? search, string? status = "all")
+    public async Task<PagedResultDto<NtrFoodItem>> GetFoodsAsync(int page, int pageSize, string? search, string? status = "all")
     {
         if (page < 1) page = 1;
         if (pageSize < 1) pageSize = 10;
@@ -68,7 +74,14 @@ public class AdminService
         var totalCount = await query.CountAsync();
         var foods = await query.OrderBy(f => f.FoodName).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
 
-        return new { data = foods, total = totalCount, page, pageSize, totalPages = (int)Math.Ceiling(totalCount / (double)pageSize) };
+        return new PagedResultDto<NtrFoodItem>
+        { 
+            Data  = foods, 
+            Total = totalCount, 
+            Page = page, 
+            PageSize = pageSize, 
+            TotalPages = (int)Math.Ceiling(totalCount / (double)pageSize) 
+        };
     }
 
     public async Task<NtrFoodItem> GetFoodByIdAsync(int id)
@@ -124,7 +137,7 @@ public class AdminService
     // ==========================================
     // WORKOUTS CRUD (DRY: Reusing similar patterns)
     // ==========================================
-    public async Task<object> GetWorkoutsAsync(int page, int pageSize, string? search, string? status = "all")
+    public async Task<PagedResultDto<WrkWorkout>> GetWorkoutsAsync(int page, int pageSize, string? search, string? status = "all")
     {
         if (page < 1) page = 1;
         if (pageSize < 1) pageSize = 10;
@@ -158,7 +171,14 @@ public class AdminService
         var totalCount = await query.CountAsync();
         var workouts = await query.OrderBy(w => w.WorkoutId).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
 
-        return new { data = workouts, total = totalCount, page, pageSize, totalPages = (int)Math.Ceiling(totalCount / (double)pageSize) };
+        return new PagedResultDto<WrkWorkout>
+        {
+            Data = workouts,
+            Total = totalCount,
+            Page = page,
+            PageSize = pageSize,
+            TotalPages = (int)Math.Ceiling(totalCount / (double)pageSize)
+        };    
     }
 
     public async Task<WrkWorkout> GetWorkoutByIdAsync(int id)
@@ -210,12 +230,17 @@ public class AdminService
         await _db.SaveChangesAsync();
     }
 
-    public async Task<IEnumerable<object>> GetTutorialsAsync()
+    public async Task<List<WorkoutTutorialDto>> GetTutorialsAsync()
     {
         return await _db.WrkWorkouts
             .Where(w => !string.IsNullOrEmpty(w.VideoUrl))
             .OrderBy(w => w.WorkoutName)
-            .Select(w => new { w.WorkoutId, w.WorkoutName, w.VideoUrl })
+            .Select(w => new WorkoutTutorialDto
+            { 
+                WorkoutId = w.WorkoutId, 
+                WorkoutName = w.WorkoutName, 
+                VideoUrl = w.VideoUrl 
+            })
             .ToListAsync();
     }
 }

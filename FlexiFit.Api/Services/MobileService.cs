@@ -18,7 +18,7 @@ public class MobileService
     private readonly MealPlanGenerator _mealPlanGenerator;
     private readonly ProgramService _programService;
     private readonly WorkoutPoolSelector _poolSelector;
-    private readonly NutritionService _nutritionService;    
+    private readonly NutritionService _nutritionService;
 
     public MobileService(
         FlexiFitDbContext context,
@@ -43,7 +43,7 @@ public class MobileService
     }
 
     // ── 1. BOOTSTRAP ──────────────────────────────────────────────
-    public async Task<object> GetBootstrapAsync(int userId)
+    public async Task<BootstrapResponse> GetBootstrapAsync(int userId)
     {
         var user = await _context.UsrUsers.FindAsync(userId);
         var onboardingDetail = await _context.UsrUserOnboardingDetails.FirstOrDefaultAsync(x => x.UserId == userId);
@@ -57,11 +57,44 @@ public class MobileService
 
         var hasProgram = await _context.UsrUserProgramInstances.AnyAsync(p => p.UserId == userId && p.Status == "ACTIVE");
 
-        return new
+        // Populate ExistingProfile para sa "continue where you left off" flow
+        BootstrapProfileSnapshotDto? existingProfile = null;
+        if (onboardingDetail != null)
         {
-            profileComplete = isProfileComplete,
-            userId = userId,
-            status = new { code = user?.Status ?? "NEW", hasActiveProgram = hasProgram, currentWorkoutSession = activeSession }
+            var profile = await _context.UsrUserProfiles
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.UserId == userId);
+
+            existingProfile = new BootstrapProfileSnapshotDto
+            {
+                Name = profile?.Name,
+                Username = profile?.Username,
+                AvatarUrl = profile?.AvatarUrl,
+                Gender = profile?.Gender,
+                FitnessLevel = onboardingDetail.FitnessLevel,
+                ActivityLevel = onboardingDetail.ActivityLevel,
+                Goal = onboardingDetail.BodyGoal,
+                DietType = onboardingDetail.DietType
+            };
+        }
+
+        return new BootstrapResponse
+        {
+            ProfileComplete = isProfileComplete,
+            UserId = userId,
+            ExistingProfile = existingProfile,
+            Status = new BootstrapStatusDto
+            {
+                Code = user?.Status ?? "NEW",
+                HasActiveProgram = hasProgram,
+                CurrentWorkoutSession = activeSession != null ? new ActiveSessionDto
+                {
+                    SessionId = activeSession.SessionId,
+                    WorkoutDay = activeSession.WorkoutDay,
+                    Status = activeSession.Status,
+                    ExerciseCount = activeSession.exerciseCount
+                } : null
+            }
         };
     }
 
@@ -125,7 +158,7 @@ public class MobileService
         };
 
         // BMI Calculation (Gamit ang centralized NutritionCalculator)
-        var (bmiValue, bmiStatus) = NutritionCalculator.CalculateBmi((double)(metrics?.CurrentWeightKg ?? 0), (double)(metrics?.CurrentHeightCm ?? 0));
+        var (bmiValue, bmiStatus) = NutritionCalculator.CalculateBmi((metrics?.CurrentWeightKg ?? 0), (metrics?.CurrentHeightCm ?? 0));
         dashboardData.BmiData = new BmiDataDto { Value = bmiValue, Status = bmiStatus };
 
         var todayLog = await _context.NtrDailyLogs.FirstOrDefaultAsync(l => l.UserId == userId && l.PlanDate == planDate);
@@ -134,7 +167,7 @@ public class MobileService
 
         int safeTarget = todayLog?.TargetNetCalories ?? (cycleTarget?.DailyTargetNetCalories ?? 2000);
         int safeIntake = todayLog?.CaloriesConsumed ?? 0;
-        double safeBurned = (double)(todayLog?.CaloriesBurned ?? 0);
+        decimal safeBurned = (todayLog?.CaloriesBurned ?? 0);
         int safeNet = todayLog?.NetCalories ?? 0;
         int safeRemaining = safeTarget - safeNet;
 
@@ -204,12 +237,12 @@ public class MobileService
                         Description = i.Food?.Description ?? "",
                         ImageUrl = NutritionMapper.BuildFoodImageUrl(baseUrl, i.Food?.ImgFilename),
                         DietaryType = i.Food?.DietaryType ?? "balanced",
-                        Qty = (double)i.Qty,
+                        Qty = i.Qty,
                         Unit = i.Food?.ServingUnit ?? "serving",
-                        Calories = (double)i.Calories,
-                        Protein = (double)i.ProteinG,
-                        Carbs = (double)i.CarbsG,
-                        Fats = (double)i.FatsG
+                        Calories = i.Calories,
+                        Protein = i.ProteinG,
+                        Carbs = i.CarbsG,
+                        Fats = i.FatsG
                     }).ToList()
                 }).ToList();
         }
@@ -218,7 +251,7 @@ public class MobileService
     }
 
     // ── 3. ONBOARDING (Massive Transaction) ───────────────────────
-    public async Task<object> SubmitOnboardingProfileAsync(int userId, OnboardingProfileRequest request)
+    public async Task<OnboardingCompleteResponse> SubmitOnboardingProfileAsync(int userId, OnboardingProfileRequest request)
     {
         // ── GUARD CLAUSE (Enforce max 3 programs limit) ──
         const int maxPrograms = 3;
@@ -364,8 +397,8 @@ public class MobileService
 
                 // --- 4. NUTRITION ENGINE (SEEDING INITIAL MEALS) ---
                 var macros = _nutritionCalculator.Calculate(
-                    weightKg: (double)request.WeightKg,
-                    heightCm: (double)request.HeightCm,
+                    weightKg: request.WeightKg,
+                    heightCm: request.HeightCm,
                     age: request.Age > 0 ? request.Age : 25,
                     gender: request.Gender,
                     activityLevel: request.ActivityLevel,
@@ -373,7 +406,7 @@ public class MobileService
                     dietaryType: request.DietType
                 );
 
-                double calorieTarget = macros.Calories;
+                decimal calorieTarget = macros.Calories;
                 decimal proteinTarget = macros.ProteinG;
                 decimal carbsTarget = macros.CarbsG;
                 decimal fatsTarget = macros.FatsG;
@@ -533,12 +566,12 @@ public class MobileService
                 // ==========================================
                 // BATCH 3: PROGRAM INSTANCES
                 // ==========================================
-                
+
                 // --- 5. WORKOUT ACTIVATION (OPTIMIZED 4: Iwas Workout N+1 at Excessive Saves) ---
                 if (request.SelectedPrograms != null && request.SelectedPrograms.Any())
                 {
                     // Let WorkoutPoolSelector handle the target burn calculation
-                    double targetBurnForSession = await _poolSelector.GetTargetBurnAsync(userId);
+                    decimal targetBurnForSession = await _poolSelector.GetTargetBurnAsync(userId);
 
                     // Replace existing active programs
                     await _context.UsrUserProgramInstances
@@ -595,8 +628,11 @@ public class MobileService
                         instanceWrappers.Add((instance, template));
                     }
 
-                    if (!instanceWrappers.Any()) return new { message = "No valid programs found.", status = "ACTIVE" };
-
+                    if (!instanceWrappers.Any()) return new OnboardingCompleteResponse
+                    {
+                        Message = "No valid programs found.",
+                        Status = "ACTIVE"
+                    };
                     _context.UsrUserProgramInstances.AddRange(instanceWrappers.Select(w => w.Instance));
 
                     // 💾 SAVE POINT 3: Generates InstanceId needed for Sessions
@@ -659,7 +695,7 @@ public class MobileService
                         {
                             // Day 8 -> 1, day 9 -> 2, ... day 14 -> 7
                             int templateDayNo = ((d - 1) % 7) + 1;
-                            
+
                             // Kunin ang tamang DayType para sa specific day (e.g., PUSH, PULL, REST)
                             var dayStruct = dayStructureDict.GetValueOrDefault((wrapper.Template.ProgramId, templateDayNo));
                             var dayType = dayStruct?.DayType ?? defaultDayType;
@@ -766,7 +802,11 @@ public class MobileService
                 await _context.SaveChangesAsync(); // FINAL SAVE POINT
 
                 await tx.CommitAsync();
-                return new { message = "Onboarding complete! Dashboard initialized.", status = "ACTIVE" };
+                return new OnboardingCompleteResponse
+                {
+                    Message = "Onboarding complete! Dashboard initialized",
+                    Status = "ACTIVE"
+                };
             }
             catch (Exception ex)
             {
@@ -777,7 +817,7 @@ public class MobileService
     }
 
     // ── 4. RESET ONBOARDING (Cascading Delete) ────────────────────
-    public async Task<object> ResetOnboardingAsync(int userId)
+    public async Task<ResetResponse> ResetOnboardingAsync(int userId)
     {
         var strategy = _context.Database.CreateExecutionStrategy();
         return await strategy.ExecuteAsync(async () =>
@@ -788,10 +828,10 @@ public class MobileService
                 .FirstOrDefaultAsync(u => u.UserId == userId);
 
             if (user == null)
-                return new { message = "User not found." };
+                return new ResetResponse { Message = "User not found." };
 
             if (user.Status == "PENDING_ONBOARDING")
-                return new { message = "User data is already cleared. No action taken." };
+                return new ResetResponse { Message = "User data is already cleared. No action taken." };
 
             // Sisimulan na ang trasaction dahil may mga dependent child records na kailangang i-delete sa tamang order
             using var tx = await _context.Database.BeginTransactionAsync();
@@ -995,7 +1035,7 @@ public class MobileService
                         .SetProperty(u => u.UpdatedAt, DateTime.UtcNow));
 
                 await tx.CommitAsync();
-                return new { message = "Complete user data reset successfully." };
+                return new ResetResponse { Message = "Complete user data reset successfully.", Success = true };
             }
             catch (Exception)
             {

@@ -42,8 +42,8 @@ public class ProgressTrackerService
                 .Select(w => w.CurrentWeightKg)                    
                 .FirstOrDefaultAsync();
 
-            double weightChange = weightLogs.Count >= 2
-                ? (double)(weightLogs.Last().Value - weightLogs.First().Value)
+            decimal weightChange = weightLogs.Count >= 2
+                ? (decimal)(weightLogs.Last().Value - weightLogs.First().Value)
                 : 0;
 
             // 2. NUTRITION & ACTIVITY DATA (Gamit ang NtrDailyLogs and ActActivitySummary)
@@ -62,20 +62,22 @@ public class ProgressTrackerService
 
             // --- Calculations ---
             int completedWorkouts = workoutCalendars.Count(c => c.Status == "DONE");
-            double compliance = targetDays > 0 ? (double)completedWorkouts / targetDays * 100 : 0;
+            decimal compliance = targetDays > 0 ? (decimal)completedWorkouts / targetDays * 100 : 0;
 
             int totalDaysLogged = dailyLogs.Count;
-            double totalTarget = dailyLogs.Sum(l => l.TargetNetCalories); // ✅ Includes Base + Burn (Item 3)
-            double totalConsumed = dailyLogs.Sum(l => l.CaloriesConsumed);
-            double totalBurned = activitySummaries.Sum(a => a.CaloriesBurned);
+            decimal totalTarget = dailyLogs.Sum(l => l.TargetNetCalories); // ✅ Includes Base + Burn (Item 3)
+            decimal totalConsumed = dailyLogs.Sum(l => l.CaloriesConsumed);
+            decimal totalBurned = activitySummaries.Sum(a => a.CaloriesBurned);
             int daysGoalMet = dailyLogs.Count(l => l.GoalMet);
 
-            double avgTarget = totalDaysLogged > 0 ? totalTarget / totalDaysLogged : 0;
-            double avgConsumed = totalDaysLogged > 0 ? totalConsumed / totalDaysLogged : 0;
-            double avgBurned = totalDaysLogged > 0 ? totalBurned / totalDaysLogged : 0;
-            double avgNet = avgConsumed - avgBurned;
-            double adherence = totalTarget > 0 ? (totalConsumed / totalTarget) * 100 : 0;
-            double avgCalorieDiff = totalDaysLogged > 0 ? dailyLogs.Average(l => l.TargetNetCalories - l.CaloriesConsumed) : 0;
+            decimal avgTarget = totalDaysLogged > 0 ? totalTarget / totalDaysLogged : 0;
+            decimal avgConsumed = totalDaysLogged > 0 ? totalConsumed / totalDaysLogged : 0;
+            decimal avgBurned = totalDaysLogged > 0 ? totalBurned / totalDaysLogged : 0;
+            decimal avgNet = avgConsumed - avgBurned;
+            decimal adherence = totalTarget > 0 ? (totalConsumed / totalTarget) * 100 : 0;
+            decimal avgCalorieDiff = totalDaysLogged > 0 
+                ? (decimal)dailyLogs.Average(l => l.TargetNetCalories - l.CaloriesConsumed) 
+                : 0m;
 
             // 4. STREAK CALCULATION (from wktworkoutcalendars)
             var completedDates = workoutCalendars
@@ -120,7 +122,7 @@ public class ProgressTrackerService
                 AvgCalories = (int)Math.Round(avgConsumed),
                 AvgWaterIntake = 8, // Placeholder, calculate based on water logs if water intake is tracked
                 CurrentStreak = streak,
-                CurrentWeight = (double)(latestWeight ?? 0),
+                CurrentWeight = latestWeight ?? 0m,
                 WeightHistory = weightLogs,
                 CalorieHistory = calorieChartData,
                 WeightChange = Math.Round(weightChange, 2),

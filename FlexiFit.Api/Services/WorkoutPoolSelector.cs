@@ -52,12 +52,12 @@ public class WorkoutPoolSelector
     /// Calories a single session should aim to burn, from the user's latest calorie
     /// target and onboarding activity level.
     /// </summary>
-    public async Task<double> GetTargetBurnAsync(int userId)
+    public async Task<decimal> GetTargetBurnAsync(int userId)
     {
-        double dailyTarget = await _db.UsrUserMetrics
+        decimal dailyTarget = await _db.UsrUserMetrics
             .Where(m => m.UserId == userId)
             .OrderByDescending(m => m.RecordedAt)
-            .Select(m => (double?)m.CalorieTarget)
+            .Select(m => (decimal?)m.CalorieTarget)
             .FirstOrDefaultAsync() ?? 2000;
 
         var activityLevel = await _db.UsrUserOnboardingDetails
@@ -70,17 +70,17 @@ public class WorkoutPoolSelector
 
     // ── Pure logic (no DB) ───────────────────────────────────────
 
-    public static double CalculateTargetBurn(double dailyCalorieTarget, string? activityLevel)
+    public static decimal CalculateTargetBurn(decimal dailyCalorieTarget, string? activityLevel)
     {
         string level = (activityLevel ?? "Sedentary").ToLower().Replace(" ", "").Replace("_", "");
 
-        double multiplier = level switch
+        decimal multiplier = level switch
         {
-            "sedentary"     => 0.12,
-            "lightlyactive" => 0.18,
-            "active"        => 0.22,
-            "veryactive"    => 0.28,
-            _               => 0.15
+            "sedentary"     => 0.12m,
+            "lightlyactive" => 0.18m,
+            "active"        => 0.22m,
+            "veryactive"    => 0.28m,
+            _               => 0.15m
         };
 
         return dailyCalorieTarget * multiplier;
@@ -96,7 +96,7 @@ public class WorkoutPoolSelector
     public static List<WrkProgramTemplateDaytypeWorkout> Pick(
         IEnumerable<WrkProgramTemplateDaytypeWorkout> pool,
         IEnumerable<string>? allowedLevels = null,
-        double? targetBurn = null,
+        decimal? targetBurn = null,
         bool shuffle = true,
         ILogger? logger = null)
     {
@@ -131,7 +131,7 @@ public class WorkoutPoolSelector
             : unique.OrderBy(dw => dw.WorkoutOrder);
 
         var picked = new List<WrkProgramTemplateDaytypeWorkout>();
-        double burn = 0;
+        decimal burn = 0;
 
         foreach (var dw in ordered)
         {
@@ -142,7 +142,7 @@ public class WorkoutPoolSelector
                 && burn >= targetBurn.Value) break;
 
             picked.Add(dw);
-            burn += (double)(dw.Workout?.CaloriesBurned ?? 0);
+            burn += dw.Workout?.CaloriesBurned ?? 0m;
         }
 
         return picked;

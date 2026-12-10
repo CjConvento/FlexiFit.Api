@@ -6,16 +6,16 @@ public static class NutritionMapper
 {
     // ─ Full NutritionScreenDto Builder ──────────────────────────────
     public static NutritionScreenDto BuildScreenDto(
-        double baseTarget, double bonusCalories, double totalTarget,
-        double consumedCal, double burnedCal,
-        double targetProtein, double consumedProtein,
-        double targetCarbs, double consumedCarbs,
-        double targetFats, double consumedFats,
+        decimal baseTarget, decimal bonusCalories, decimal totalTarget,
+        decimal consumedCal, decimal burnedCal,
+        decimal targetProtein, decimal consumedProtein,
+        decimal targetCarbs, decimal consumedCarbs,
+        decimal targetFats, decimal consumedFats,
         int waterConsumedMl, int waterTargetMl,
         List<MealGroupDto> meals, int dailyLogId,
         string templateName, int DayNo, int weekNo)
     {
-        double netCalories = consumedCal - burnedCal;
+        decimal netCalories = consumedCal - burnedCal;
 
         return new NutritionScreenDto
         {

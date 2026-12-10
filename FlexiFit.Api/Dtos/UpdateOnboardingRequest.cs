@@ -9,9 +9,9 @@
         // PG1 & 1.5
         public int Age { get; set; }
         public string Gender { get; set; }
-        public double HeightCm { get; set; }
-        public double WeightKg { get; set; }
-        public double TargetWeightKg { get; set; }
+        public decimal HeightCm { get; set; }
+        public decimal WeightKg { get; set; }
+        public decimal TargetWeightKg { get; set; }
 
         // PG2: Health Flags
         public bool UpperBodyInjury { get; set; }
