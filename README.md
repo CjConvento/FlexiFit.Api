@@ -1,142 +1,176 @@
 # FlexiFit API — Personalized Fitness & Nutrition Planning Platform Core
 
-**Status: Active Core Framework** — Authentication, Relational Schema Architecture, Engine Calculation Modules, and API Documentation Layer are operational and verified in staging. Automated test suites and front-end client integrations are currently in progress (see [Roadmap](#engineering--scaling-roadmap)).
+**Status: Active development (staging).** — Authentication, the relational schema, the calculation engines and the Swagger documentation layer are working on a staging deployment. Automated tests do not exist yet, and a structured refactor is in progress. See the [Roadmap](#engineering--scaling-roadmap) and the per-feature status tags below.
 
-An inclusive, high-performance, **REST Web API** engineered to power the entire FlexiFit personalized health ecosystem following enterprise architectural patterns. The backend subsystem leverages a custom, deterministic, rule-based **Mathematical Logic Algorithm** to dynamically compute caloric boundaries, target macronutrient yields, and generate progressive athletic programming—featuring specialized, low-impact exercise tracking matrices designed specifically for user injury mitigation and active rehabilitation.
+A **REST Web API** engineered to power the entire FlexiFit personalized fitness ecosystem following enterprise architectural patterns. The backend uses a deterministic, rule-based algorithm to compute calorie and macro targets, seed a 28-day meal plan, and generate progressive workout programs. It includes rehab-aware program selection for users with injuries.
 
-> **Architectural Design:** While developed as a personal capstone initiative, this project was structured from Day One around service-layer isolation, repository abstractions, automated CI/CD, global exception handling, and modular database boundaries for maintainability and future scalability.
+> **Project history:** FlexiFit began as my BSIT capstone project. I am continuing it as a portfolio project: hardening the backend, cleaning up the architecture, and documenting what is shipped and what is planned. It uses a layered, service-oriented design (controllers → services → EF Core), DTOs, dependency injection, global exception handling and CI/CD. It is not a finished production system, and known weak spots are listed openly in the roadmap
+
+**Performance note:** co-locating the API host (AlwaysData) and the Supabase PostgreSQL region cut onboarding latency from about 10s to about 2.5s. Further gains are planned (see Roadmap)
 
 ---
 
 ## Technology Stack & Core Infrastructure
 
-| Architecture Layer | Core Components / Technologies Used |
+| Layer | Technologies |
 |---|---|
-| **Backend Engine** | C# / .NET 8 |
-| **Data Access / ORM** | Hybrid Data Layer utilizing Entity Framework Core (EF Core 8.0) and Dapper for high-performance direct SQL querying |
-| **Database Engine** | **PostgreSQL** (hosted on Supabase Cloud — 38 relational tables) |
-| **Authentication Infrastructure** | JSON Web Tokens (JWT Bearer Tokenization) & Firebase Admin SDK |
-| **Object Storage** | **Appwrite Storage** (workouts, foods, avatars buckets) |
-| **API Blueprint Layer** | Interactive Swagger UI Framework via Swashbuckle OpenAPI Specification |
-| **Deployment Platform** | **AlwaysData** (.NET Runtime, auto-deploy from GitHub) |
-| **Version Management** | Git Distributed Version Control System with GitHub Workflows |
+| **Backend** | C# / .NET 8 (ASP.NET Core Web API) |
+| **Data access** | Entity Framework Core 8 (Npgsql) for almost all queries. **Dapper** is used only for raw SQL in admin and user-management code (`AdminService`, `UserService`) |
+| **Database** | PostgreSQL on Supabase (38 tables) |
+| **Authentication** | JWT Bearer tokens, Firebase Admin SDK (token verification), BCrypt (password hashing) |
+| **Object storage** | Appwrite Storage (workouts, foods, avatars buckets) |
+| **API docs** | Swagger UI (Swashbuckle) |
+| **Hosting** | AlwaysData, deployed by GitHub Actions |
+| **Version control** | Git and GitHub Actions |
 
 ---
 
-## Relational Database Architecture & Modular Schemas
+## Database Architecture
 
-The data layer is structured using modular relational boundaries with explicit naming conventions and entity table prefixes across **38 database tables** to maintain peak query efficiency and audit tracking at scale:
+The 38 tables use module prefixes:
+ 
+- **`usr_` (users and identity):** accounts, profiles, device tokens, notification settings and history, onboarding details, and program tracking (`usr_user_program_instances`, `usr_user_session_instances`, `usr_user_workout_sessions`, `usr_user_session_workouts`). `usr_user_profile_versions` stores a snapshot of each onboarding.
+- **`ntr_` (nutrition):** food items, allergies, meal templates, per-user cycle targets, nutrition profiles, daily and meal logs, water logs, and the 28-day `ntr_meal_plan_calendar`.
+- **`wrk_` and `wkt_` (workouts):** program templates, template days, day-type workout pools, the workout catalog, and workout calendars.
+- **Shared:** `act_activity_summary` (calories burned per date) and `daily_progress_log` (one row per completed program day).
 
-- **`usr_` (User Profiling & Identity Telemetry):** Manages safe device tokens, customized notification rules, multi-factor onboarding configurations, and atomic historical transaction trails. It utilizes a dedicated tracking structure (`usr_user_profile_versions`) to support profile audit logs without compromising query speeds.
-- **`ntr_` (Intelligent Nutrition Calculation Subsystem):** Maps automated allergy matrix systems (`ntr_user_allergies`), food database indexes, daily macro-tracking logs, and programmatic caloric calculations.
-- **`wrk_` & `wkt_` (Workout Regimens & Athletic Progressions):** Houses the relational database layout for complex exercise templates, custom difficulty progression models (spanning Tiers 1 through 10), and rule-based physical condition filtering variables.
-
+---
+ 
+## Core Business Rules
+ 
+1. **28-day cycle.** The day structure (PUSH, PULL, LOWER, rest, …) is defined for week 1 and repeats for weeks 2–4. Main exercises are **shuffled** from the day-type pool on each session (filtered by fitness level and calorie-burn target, no duplicates per session), so repeated days differ. Meal templates rotate through four weekly variations (A–D). Sets/reps/load progression within a cycle is on the roadmap; progression currently happens by fitness level between cycles.
+2. **Up to 3 programs** per user. Each has its own current day, while all of them share one meal calendar.
+3. **Dates are fixed at onboarding.** Day 1 is the onboarding date and each later day is +1. Progression is tracked by day number, and advancing never rewrites dates.
+4. **A day advances only when the workout and nutrition day is `DONE`/`SKIPPED`.** Meeting the calorie goal is a performance indicator only.
+5. **Level-up:** a finished non-rehab program moves Beginner → Intermediate → Advanced, and Advanced repeats. Rehab programs stay on the rehab level.
+ 
 ---
 
 ## Repository layout
 
 ```text
 FlexiFit.Api/
-├── Controllers/       # HTTP endpoints
-├── Dtos/              # API request and response models
-├── Entities/          # EF Core entities and database context
-├── Extensions/        # Dependency registration, auth, and pipeline setup
-├── Helpers/           # Shared utility helpers
-├── Mappers/           # DTO mapping
-├── Middleware/        # API exception handling
-├── Migrations/        # EF Core database migrations
+├── Controllers/       # HTTP endpoints (mobile, workout, nutrition, calendar, admin, auth, ...)
+├── Dtos/              # Request and response models
+├── Entities/          # EF Core entities and FlexifitDbContext
+├── Enums/             # Status enums (string wire format)
+├── Extensions/        # Service registration, auth and pipeline setup
+├── Helpers/           # Shared utilities
+├── Mappers/           # Entity to DTO mapping
+├── Middleware/        # GlobalExceptionMiddleware
+├── Migrations/        # EF Core migrations
 ├── Services/          # Business logic and integrations
 └── wwwroot/           # Swagger UI and static assets
-
-.github/workflows/     # CI/CD workflow
+ 
+.github/workflows/     # CI/CD (build, deploy, restart, version check)
 Dockerfile             # .NET 8 container build
 FlexiFit.Api.sln       # Solution
+TODO.md                # Working notes for the refactor
 ```
+
+---
 
 ## Engineering & Security Architecture
 
-1. **Hybrid Identity & Token Verification:** Secures authentication by validating client-side tokens via the Firebase Admin SDK and cross-referencing user records against the primary relational database to prevent unauthorized access.
-2. **Role-Based Access Control (RBAC):** Protects REST API endpoints using granular JWT authorization policies, enforcing strict permission boundaries between `USER` and `ADMIN` roles.
-3. **In-Memory Caching:** Reduces database load and latency on high-frequency configuration queries by implementing localized caching (`IMemoryCache`), bypassing redundant database round-trips.
-4. **Automated CI/CD Deployment Pipeline:** Streamlines continuous delivery using GitHub Actions to automatically build, deploy, and restart the .NET API on AlwaysData cloud hosting with live version verification.
+| Feature | Status | Notes |
+|---|---|---|
+| **Firebase token verification** | ✅ Shipped | Client tokens are verified server-side with the Firebase Admin SDK and matched against the user table |
+| **Role-based access control** | ✅ Shipped | JWT bearer auth with `[Authorize(Roles = "ADMIN")]` on admin controllers. Role checks only, no custom authorization policies |
+| **CI/CD pipeline** | ✅ Shipped | GitHub Actions builds, uploads, restarts the AlwaysData site, then calls `/version` to confirm the running commit matches |
+| **Global exception handling** | ✅ Shipped | One middleware maps exceptions to JSON responses (400, 401, 404, 409, 500) |
+| **Onboarding in one transaction** | ✅ Shipped | Profile, targets, calendar, meals and program sessions are created atomically |
+| **Dev-only diagnostics** | ✅ Shipped | Debug endpoints return 404 outside the Development environment |
+| **Typed responses for Swagger** | 🟡 Partial | Bootstrap, onboarding, export, admin stats and activity logs are typed. About 16 service methods still return `object`, so Swagger shows no schema for them |
+| **Status enums** | 🟡 Partial | `Enums/StatusEnums.cs` defines 8 enums with string JSON output. They are not yet applied to entities, and most code still compares strings such as `"ACTIVE"` |
+| **Decimal for nutrition** | ✅ Shipped | Nutrition DTOs, the calculator and the services use `decimal`. Only the meal generator's internal scoring still uses `double` |
+| **In-memory caching** | 🗺️ Roadmap | `IMemoryCache` is registered but nothing reads or writes it yet |
+| **Automated tests** | 🗺️ Roadmap | There is no test project yet |
 
 ---
-
-## Local Staging Setup & Execution Framework
-
-### Environment Prerequisites
-Ensure your local terminal contains the following runtime libraries prior to local setup:
-- [.NET Core 8.0 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)
-- PostgreSQL
-- Integrated Development Environment (Visual Studio 2022 / VS Code)
-
-### Installation Instructions
-
-1. **Clone the repository locally:**
-   ```bash
-   git clone https://github.com/CjConvento/FlexiFit.Api
-   cd FlexiFit.Api
-   ```
-
-2. **Configure Application Overlays:**
-   Establish your own customized data endpoints inside `appsettings.Development.json` using the global workspace template.
-   - **JWT Key Layer:** Insert a reliable 256-bit secure secret passphrase inside `JwtSettings:Secret`.
-   - **Firebase Credentials:** Download your secure administration workspace profile configuration private key (`.json`) straight from the Firebase Console (**Project Settings > Service Accounts**) and link the exact filepath into your application runtime configs.
-
-3. **Establish Core Connection Metrics:**
-   Map your target database configuration strings pointing to your PostgreSQL instance inside the designated properties of `ConnectionStrings:DefaultConnection`.
-
+ 
+## Local Setup
+ 
+### Prerequisites
+- [.NET 8 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)
+- PostgreSQL (or a Supabase project)
+- Visual Studio 2022 or VS Code
+ 
+### Install
+ 
+```bash
+git clone https://github.com/CjConvento/FlexiFit.Api
+cd FlexiFit.Api
+```
+ 
+Copy `FlexiFit.Api/appsettings.template.json` to `FlexiFit.Api/appsettings.Development.json` and set:
+ 
+- **Database:** `ConnectionStrings:FlexifitDb`, as an Npgsql connection string. The template shows a SQL Server example, so replace it. With Supabase, use the IPv4 connection pooler.
+- **JWT:** `Jwt:Key` (a long random secret), `Jwt:Issuer`, `Jwt:Audience`.
+- **Firebase:** set the `FIREBASE_SERVICE_ACCOUNT` environment variable to the service-account JSON (plain or Base64) from Firebase Console → Project Settings → Service Accounts. Keep this file out of Git.
+- **Appwrite:** `StorageSettings:Appwrite:Endpoint`, `ProjectId` and `ApiKey`.
+- **CORS:** `CorsOrigins` for your front-end origins.
+ 
+### Run
+ 
+```bash
+dotnet clean
+dotnet run --project FlexiFit.Api/FlexiFit.Api.csproj
+```
+ 
+Swagger is available at `/swagger/index.html`.
+ 
 ---
-
-## Running the Staging Web API
-
-Initialize compilation workflows by firing these commands inside your terminal workspace:
-
-1. **Purge legacy compilation cached parameters:**
-   ```powershell
-   dotnet clean
-   ```
-
-2. **Launch the core system execution loop:**
-   ```powershell
-   dotnet run
-   ```
-
-> **Local Host Note:** Once the terminal logs confirm that the server boot configuration is complete, the application hosting pipeline will run locally on your machine. You can view your localized endpoints directly via your environment's default hosting ports.
-
----
-
-## Current Hosting Status
-
-> **⚠️ Under Development:** The API is hosted on **AlwaysData**, connected to **Supabase PostgreSQL** (database) and **Appwrite Storage** (file assets).
-
+ 
+## Deployment & Hosting
+ 
+Every push to `master` runs `.github/workflows/deploy.yml`:
+ 
+1. Publish the API (.NET 8, framework-dependent).
+2. Zip and upload it to AlwaysData over SSH.
+3. Restart the site through the AlwaysData API.
+4. Poll `/version` until it reports the commit that was just pushed.
+ 
 | Component | URL | Status |
 | :--- | :--- | :--- |
-| **API (Public Swagger UI)** | `https://flexifitapi.alwaysdata.net/swagger/index.html` |  Live |
-| **Admin Panel** | `https://flexifitadminpanel.onrender.com` |  Live |
-| **Database** | Supabase PostgreSQL (IPv4 Connection Pooler) |  38 tables |
-| **Storage** | Appwrite Cloud (`sgp.cloud.appwrite.io`) |  3 buckets |
-
+| **API (Swagger UI)** | `https://flexifitapi.alwaysdata.net/swagger/index.html` | Live |
+| **Admin panel** | `https://flexifitadminpanel.onrender.com` | Live |
+| **Database** | Supabase PostgreSQL (IPv4 connection pooler) | 38 tables |
+| **Storage** | Appwrite Cloud (`sgp.cloud.appwrite.io`) | 3 buckets |
+ 
 ---
-
-## Connected Applications & Client Ecosystem
-
-To view how this backend services cluster connects with consumer-facing environments, you may explore the corresponding repository tracking branches:
-
-| Subsystem Component | Target Access Gateway Link | Operational Context & Framework |
+ 
+## Connected Applications
+ 
+| Component | Link | Notes |
 | :--- | :--- | :--- |
-| **Mobile Client App** | [Explore Frontend App Source](https://github.com/CjConvento/FlexiFitApp_Initial) | **Native Android Application Architecture** built using Kotlin to integrate seamlessly with our C# Web API endpoints, handling user data sessions via secure JWT bearer tokens. |
-
+| **Mobile client** | [FlexiFitApp_Initial](https://github.com/CjConvento/FlexiFitApp_Initial) | Native Android (Kotlin), using JWT bearer sessions against this API |
+ 
 ---
-
+ 
 ## Engineering & Scaling Roadmap
-
-- [ ] **Automated Test Suites (`xUnit`):** Implementing unit and integration tests for the deterministic caloric/macro calculation engine, injury-mitigation rules, and core API endpoints within the GitHub Actions CI/CD pipeline.
-- [ ] **Cross-Platform Mobile Interface Migration:** Shifting the native Kotlin frontend implementation layer to a cross-platform **Flutter (Dart)** codebase to support unified iOS and Android deployment from a single source.
-- [ ] **Distributed Caching Migration:** Migrating the existing in-memory caching framework (`IMemoryCache`) into a **Redis Distributed Cache** to isolate application runtime memory, preserve cache state across host restarts, and enable stateless load balancing.
-- [ ] **Real-Time Notifications & Compliance Alerts:** Integrating **Firebase Cloud Messaging (FCM)** to power automated workout compliance notifications and user telemetry alert loops.
-- [ ] **Horizontal Scaling & Production Infrastructure:** Transitioning from AlwaysData free/staging tier to a production tier with auto-scaling instances and managed high availability.
-
+ 
+**Code quality (in progress)**
+- [ ] **Split bootstrap and dashboard** out of `MobileService` (over 1,000 lines) into their own services.
+- [ ] **Onboarding as an orchestrator.** Break onboarding into step services (profile, targets, program selection, calendar and session seeding) coordinated inside one transaction, so each step can be tested on its own.
+- [ ] **Shared user-data wiper** used by both reset and level-up.
+- [ ] **Order of work:** write the xUnit tests first (see Testing), then do the onboarding split, so the refactor is protected.
+- [ ] **Structured workout progression.** Replace random pool draws with week-by-week sets/reps/load progression (`VariationCode` is fixed to "A" for workouts today).
+- [ ] **Finish the enum migration.** Apply the status enums to entities (with value converters) and replace the string comparisons.
+- [ ] **Finish typed DTOs.** Replace the remaining `object` returns so Swagger and a generated Kotlin client are accurate.
+- [ ] **Level-up archive logic.** Level-up currently deletes the previous cycle's session data. Archive it instead, so users keep their workout history.
+- [ ] **Remove leftover one-time tooling,** such as the data-migration controller and the unused Azure blob service.
+- [ ] **Translate Taglish comments to English.**
+ 
+**Testing**
+- [ ] **Automated tests (`xUnit`).** Start with the calorie and macro calculator and the workout selection logic, then add integration tests for day progression (Testcontainers + PostgreSQL), and run them in CI.
+ 
+**Platform**
+- [ ] **Caching.** Wire `IMemoryCache` into the hot dashboard lookups, or remove it. Move to Redis only if the API runs on more than one instance.
+- [ ] **Cross-platform mobile.** Migrate the Kotlin client to Flutter (Dart) for iOS and Android.
+- [ ] **Push notifications.** Firebase Cloud Messaging for workout reminders and compliance alerts.
+- [ ] **Time zones.** Seed and compare dates in the user's local time instead of UTC.
+- [ ] **Production hosting.** Move from the free staging tier to a production tier with high availability.
+ 
 ---
 
 ## API Documentation Preview
